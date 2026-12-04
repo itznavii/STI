@@ -68,8 +68,8 @@ const shape = (coll, id, data) => ({ id, data: coll === 'users' ? stripUser(data
 
 // Generic writes are staff-only and limited to catalogue data. Everything that moves
 // points or statuses goes through the action endpoints, never through these.
-const GENERIC_WRITE = { quests: ['PUT', 'PATCH', 'DELETE'], rewards: ['PUT', 'PATCH', 'DELETE'], seasonal: ['DELETE'] };
-const NUM_FIELDS = { quests: ['xpReward', 'rpReward'], rewards: ['cost', 'totalQty', 'availableQty', 'redeemedQty'] };
+const GENERIC_WRITE = { quests: ['DELETE'], rewards: ['PUT', 'PATCH', 'DELETE'], seasonal: ['DELETE'] };
+const NUM_FIELDS = { rewards: ['cost', 'totalQty', 'availableQty', 'redeemedQty'] };
 function checkCatalogShape(coll, body) {
   for (const f of (Object.hasOwn(NUM_FIELDS, coll) ? NUM_FIELDS[coll] : [])) {
     if (f in body && (!Number.isFinite(body[f]) || body[f] < 0 || body[f] > 1e7)) throw bad(f + ' must be a non-negative number');
@@ -117,7 +117,7 @@ route('POST', '/api/teams/:id/leave', ({ user, params }) => tx((c) => L.leaveTea
 route('PATCH', '/api/profile', ({ user, body }) => tx((c) => L.updateProfile(c, user, body)));
 route('POST', '/api/notifications/read-all', ({ user }) => tx((c) => L.readAllNotifications(c, user)));
 route('GET', '/api/leaderboard', ({ user, url }) =>
-  read((c) => L.leaderboard(c, user, url.searchParams.get('range') || 'week', url.searchParams.get('metric') || 'xp')));
+  read((c) => L.leaderboard(c, user, url.searchParams.get('range') || 'week', url.searchParams.get('metric') || 'xp', url.searchParams.get('type') || 'all')));
 
 // -- staff actions --
 route('POST', '/api/completions/:id/decision', ({ user, params, body }) => tx((c) => L.decideCompletion(c, user, needId(params.id), body.decision)));
@@ -128,6 +128,8 @@ route('POST', '/api/members/:id/adjust', ({ user, params, body }) => tx((c) => L
 route('POST', '/api/members/:id/level-rank', ({ user, params, body }) => tx((c) => L.setLevelRank(c, user, needId(params.id), body)));
 route('POST', '/api/members/:id/renew', ({ user, params }) => tx((c) => L.renewMember(c, user, needId(params.id))));
 route('POST', '/api/seasonal', ({ user, body }) => tx((c) => L.createSeasonal(c, user, body)));
+route('POST', '/api/quests', ({ user, body }) => tx((c) => L.createQuest(c, user, body)));
+route('PATCH', '/api/quests/:id', ({ user, params, body }) => tx((c) => L.updateQuest(c, user, needId(params.id), body)));
 route('POST', '/api/leaderboard/reset', ({ user, body }) => tx((c) => L.resetLeaderboard(c, user, body)));
 route('POST', '/api/leaderboard/reset/undo', ({ user }) => tx((c) => L.undoLeaderboardReset(c, user)));
 route('POST', '/api/leaderboard/award/reset', ({ user, body }) => tx((c) => L.resetAward(c, user, body)));

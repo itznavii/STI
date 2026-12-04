@@ -11,7 +11,22 @@ import {
 } from './time.mjs';
 
 export const GOALS = ['Build strength', 'Lose weight', 'Improve cardio', 'Get more flexible', 'Stay active'];
-export const CATS = ['Cardio', 'Strength', 'Upper Body', 'Lower Body', 'Glutes', 'Flexibility'];
+export const CATS = ['Cardio', 'Strength', 'Upper Body', 'Lower Body', 'Glutes', 'Core', 'Full Body', 'Flexibility'];
+// Where the workout is done. Every quest is either one or the other.
+export const LOCATIONS = ['home', 'gym'];
+// Points a quest pays depends on its difficulty (no more flat 10 XP per quest).
+export const DIFFICULTY = {
+  Easy: { xp: 10, rp: 10 },
+  Medium: { xp: 25, rp: 25 },
+  Hard: { xp: 50, rp: 50 },
+};
+// Seasonal challenges are one-off events, so they have their own (higher) scale. Medium = the old flat 25.
+export const SEASONAL_DIFFICULTY = {
+  Easy: { xp: 15, rp: 15 },
+  Medium: { xp: 25, rp: 25 },
+  Hard: { xp: 40, rp: 40 },
+};
+export const rewardFor = (difficulty, table = DIFFICULTY) => table[difficulty] || table.Easy;
 const AVATARS = ['av1', 'av2', 'av3'];
 const DAILY_QUEST_CAP = 3;
 const REFERRAL_RP = 100;
@@ -141,14 +156,69 @@ export async function seed(c) {
     if (Object.keys(patch).length) await patchDoc(c, 'users', 'staffdemo', patch);
   }
   if (!(await getDoc(c, 'meta', 'seeded'))) {
-    for (const [title, category, difficulty] of [['Cardio Blast', 'Cardio', 'Easy'], ['Leg Day Finisher', 'Lower Body', 'Medium'], ['Upper Body Pump', 'Upper Body', 'Medium'], ['Core Circuit', 'Strength', 'Easy']]) {
-      await putDoc(c, 'quests', newId(), { title, category, difficulty, xpReward: 10, rpReward: 10, active: true, repeatable: true, createdAt: Date.now() });
+    for (const [title, category, difficulty, location] of [
+      ['Cardio Blast', 'Cardio', 'Easy', 'gym'], ['Leg Day Finisher', 'Lower Body', 'Medium', 'gym'],
+      ['Upper Body Pump', 'Upper Body', 'Medium', 'gym'], ['Core Circuit', 'Strength', 'Easy', 'gym'],
+    ]) {
+      const r = rewardFor(difficulty);
+      await putDoc(c, 'quests', newId(), { title, category, difficulty, location, xpReward: r.xp, rpReward: r.rp, active: true, repeatable: true, createdAt: Date.now() });
+    }
+    for (const [title, category, difficulty, location] of [
+      ['Bodyweight Basics', 'Full Body', 'Easy', 'home'], ['Stairs & Jumping Jacks', 'Cardio', 'Easy', 'home'],
+      ['Push-Up Ladder', 'Upper Body', 'Medium', 'home'], ['Squat & Lunge Circuit', 'Lower Body', 'Medium', 'home'],
+      ['Plank Hold Challenge', 'Core', 'Hard', 'home'], ['Heavy Compound Lifts', 'Strength', 'Hard', 'gym'],
+      ['Hip Thrust Burnout', 'Glutes', 'Medium', 'gym'], ['Morning Stretch Flow', 'Flexibility', 'Easy', 'home'],
+    ]) {
+      const r = rewardFor(difficulty);
+      await putDoc(c, 'quests', newId(), { title, category, difficulty, location, xpReward: r.xp, rpReward: r.rp, active: true, repeatable: true, createdAt: Date.now() });
     }
     for (const [name, cost] of [['Portable Mini Towel', 1200], ['Shake Bottle', 1800], ['Resistance Band', 3300], ['FitQuest Cap', 3400], ['FitQuest Shirt', 3600], ['10% Membership Discount', 3000], ['20% Membership Discount', 6000]]) {
       await putDoc(c, 'rewards', newId(), { name, cost, totalQty: 20, availableQty: 20, redeemedQty: 0, active: true });
     }
     await putDoc(c, 'meta', 'seeded', { at: Date.now() });
   }
+  // One-time upgrade for sites created before workout types and difficulty points existed:
+  // old quests become gym quests and are re-priced by difficulty. Seasonal challenges keep their points.
+  if (!(await getDoc(c, 'meta', 'quest_types_v1'))) {
+    for (const { id, data: q } of await find(c, 'quests')) {
+      const difficulty = DIFFICULTY[q.difficulty] ? q.difficulty : 'Easy';
+      const r = rewardFor(difficulty);
+      await patchDoc(c, 'quests', id, { difficulty, location: LOCATIONS.includes(q.location) ? q.location : 'gym', xpReward: r.xp, rpReward: r.rp });
+    }
+    for (const { id, data: s } of await find(c, 'seasonal')) {
+      if (!SEASONAL_DIFFICULTY[s.difficulty]) await patchDoc(c, 'seasonal', id, { difficulty: 'Medium' });
+    }
+    await putDoc(c, 'meta', 'quest_types_v1', { at: Date.now() });
+  }
+}
+
+// ---------- staff: quest catalogue ----------
+// Staff pick category, workout type and difficulty; the points always come from the difficulty
+// table, so a quest can't be given an arbitrary payout.
+function questFields(b, partial) {
+  const out = {};
+  if (!partial || 'title' in b) { out.title = str(b.title, 60); if (!out.title) throw bad('Title required'); }
+  if (!partial || 'category' in b) { if (!CATS.includes(b.category)) throw bad('Pick a category'); out.category = b.category; }
+  if (!partial || 'difficulty' in b) { if (!DIFFICULTY[b.difficulty]) throw bad('Pick a difficulty (Easy, Medium or Hard)'); out.difficulty = b.difficulty; }
+  if (!partial || 'location' in b) { if (!LOCATIONS.includes(b.location)) throw bad('Pick At home or At the gym'); out.location = b.location; }
+  if ('repeatable' in b) out.repeatable = b.repeatable === true; else if (!partial) out.repeatable = true;
+  if ('active' in b) out.active = b.active === true;
+  if (out.difficulty) { const r = rewardFor(out.difficulty); out.xpReward = r.xp; out.rpReward = r.rp; }
+  return out;
+}
+export async function createQuest(c, staff, b) {
+  requireRole(staff, 'staff');
+  const f = questFields(b, false);
+  const id = newId();
+  await putDoc(c, 'quests', id, { active: true, ...f, createdAt: Date.now() });
+  return { ok: true, id };
+}
+export async function updateQuest(c, staff, id, b) {
+  requireRole(staff, 'staff');
+  const f = questFields(b, true);
+  if (!Object.keys(f).length) throw bad('Nothing to update');
+  if (!(await patchDoc(c, 'quests', id, f))) throw notFound('Quest not found');
+  return { ok: true };
 }
 
 // ---------- accounts ----------
@@ -221,7 +291,12 @@ export async function submitQuest(c, user, questId) {
   if (!quest || !quest.active) throw notFound('That quest is not available');
   if (await countDocs(c, 'completions', [['userId', '==', user.id], ['questId', '==', questId], ['status', '==', 'pending']])) throw conflict('Already submitted — waiting for staff');
   if (!quest.repeatable && await countDocs(c, 'completions', [['userId', '==', user.id], ['questId', '==', questId], ['status', '==', 'approved']])) throw conflict('You already completed this quest');
-  await putDoc(c, 'completions', newId(), { userId: user.id, questId, status: 'pending', submittedAt: Date.now() });
+  // The quest's details are copied onto the submission so history, profile stats and leaderboards
+  // keep working even if the quest is later edited or deleted.
+  await putDoc(c, 'completions', newId(), {
+    userId: user.id, questId, status: 'pending', submittedAt: Date.now(),
+    title: quest.title, category: quest.category || '', difficulty: quest.difficulty || '', location: quest.location || 'gym',
+  });
   return { ok: true };
 }
 
@@ -324,7 +399,7 @@ export async function decideCompletion(c, staff, compId, decision) {
   const doneToday = await countDocs(c, 'xp_tx', [['userId', '==', comp.userId], ['source', '==', 'quest'], ['createdAt', '>=', dayStart(now)]]);
   const capped = doneToday >= DAILY_QUEST_CAP;
   const xpAward = capped ? 0 : quest.xpReward, rpAward = capped ? 0 : quest.rpReward;
-  await patchDoc(c, 'completions', compId, { status: 'approved', reviewedAt: now, xpAwarded: xpAward, rpAwarded: rpAward });
+  await patchDoc(c, 'completions', compId, { status: 'approved', reviewedAt: now, xpAwarded: xpAward, rpAwarded: rpAward, difficulty: comp.difficulty || quest.difficulty || '', category: comp.category || quest.category || '', location: comp.location || quest.location || 'gym' });
   if (xpAward > 0) { await addXP(c, comp.userId, xpAward, 'quest', compId); await addRP(c, comp.userId, rpAward, 'quest', compId); }
   await bumpStreak(c, comp.userId);
   await notify(c, comp.userId, capped
@@ -498,6 +573,8 @@ export async function renewMember(c, staff, memberId) {
 export async function createSeasonal(c, staff, b) {
   requireRole(staff, 'staff');
   const name = str(b.name, 60), description = str(b.description, 200);
+  const difficulty = b.difficulty === undefined || b.difficulty === '' ? 'Medium' : b.difficulty;
+  if (!SEASONAL_DIFFICULTY[difficulty]) throw bad('Pick a difficulty (Easy, Medium or Hard)');
   const D = /^(\d{4})-(\d{2})-(\d{2})$/;
   const s = D.exec(b.start || ''), e = D.exec(b.end || '');
   if (!name) throw bad('Name required');
@@ -505,7 +582,8 @@ export async function createSeasonal(c, staff, b) {
   const startDate = localMidnight(+s[1], +s[2], +s[3]);
   const endDate = localMidnight(+e[1], +e[2], +e[3]) + 86400000 - 1; // the whole end day counts
   if (endDate < startDate) throw bad('End date must be on or after the start date');
-  await putDoc(c, 'seasonal', newId(), { name, description, startDate, endDate, xpReward: 25, rpReward: 25, createdAt: Date.now() });
+  const pay = rewardFor(difficulty, SEASONAL_DIFFICULTY);
+  await putDoc(c, 'seasonal', newId(), { name, description, difficulty, startDate, endDate, xpReward: pay.xp, rpReward: pay.rp, createdAt: Date.now() });
   return { ok: true };
 }
 
@@ -538,17 +616,23 @@ async function awardKey(c, range, metric) {
   const key = periodKey(range, metric), r = await resetAt(c);
   return r > periodStart(range) ? key + '_r' + r : key;
 }
-async function boardRows(c, range, metric, limit) {
+// type = 'all' | 'home' | 'gym'. A home/gym board only counts approved quests done in that place
+// (for the XP board, only the XP those quests paid), so check-ins and bonuses are left out.
+async function boardRows(c, range, metric, limit, type = 'all') {
   const since = Math.max(periodStart(range), await resetAt(c));
+  const typed = type !== 'all';
+  const params = typed ? [since, type] : [since];
   const r = metric === 'xp'
     ? await c.query(
       `SELECT data->>'userId' AS uid, SUM((data->>'amount')::numeric)::int AS val FROM docs
        WHERE coll='xp_tx' AND (data->>'createdAt')::numeric >= $1 AND data->>'source' <> 'manual_adjustment'
-       GROUP BY 1 HAVING SUM((data->>'amount')::numeric) > 0 ORDER BY val DESC LIMIT 100`, [since])
+       ${typed ? `AND data->>'source' = 'quest' AND data->>'refId' IN (SELECT id FROM docs WHERE coll='completions' AND COALESCE(data->>'location','gym') = $2)` : ''}
+       GROUP BY 1 HAVING SUM((data->>'amount')::numeric) > 0 ORDER BY val DESC LIMIT 100`, params)
     : await c.query(
       `SELECT data->>'userId' AS uid, count(*)::int AS val FROM docs
        WHERE coll='completions' AND data->>'status'='approved' AND (data->>'reviewedAt')::numeric >= $1
-       GROUP BY 1 ORDER BY val DESC LIMIT 100`, [since]);
+       ${typed ? `AND COALESCE(data->>'location','gym') = $2` : ''}
+       GROUP BY 1 ORDER BY val DESC LIMIT 100`, params);
   const out = [];
   for (const row of r.rows) {
     const u = await getDoc(c, 'users', row.uid);
@@ -557,12 +641,14 @@ async function boardRows(c, range, metric, limit) {
   }
   return out;
 }
-export async function leaderboard(c, viewer, range, metric) {
+export async function leaderboard(c, viewer, range, metric, type = 'all') {
   checkBoardArgs(range, metric);
-  const rows = await boardRows(c, range, metric, 20);
+  if (!['all', ...LOCATIONS].includes(type)) throw bad('Bad leaderboard options');
+  const rows = await boardRows(c, range, metric, 20, type);
   const key = await awardKey(c, range, metric);
-  const out = { rows: rows.map((r) => ({ userId: r.userId, val: r.val, u: boardUser(r.userId, r.user, viewer) })), key, resetAt: (await resetAt(c)) || null };
-  if (viewer.role === 'staff') {
+  const out = { rows: rows.map((r) => ({ userId: r.userId, val: r.val, u: boardUser(r.userId, r.user, viewer) })), key, type, resetAt: (await resetAt(c)) || null };
+  // Top-3 awards only exist for the combined board, so the "awarded" mark is only reported there.
+  if (viewer.role === 'staff' && type === 'all') {
     const done = await getDoc(c, 'leaderboard_awards', key);
     out.awarded = done ? { createdAt: done.createdAt } : null;
   }

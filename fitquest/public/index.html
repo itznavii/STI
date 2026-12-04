@@ -456,7 +456,8 @@ async function renderHome(){
     ${ckToday.empty?`<button class="btn primary small" style="margin-top:10px" onclick="checkIn()">Check in (+10 XP, +5 RP)</button>`:`<span class="pill ok" style="margin-top:10px;display:inline-block">Checked in today</span>`}
   </div>
   <h3 style="margin:18px 0 10px">Available quests</h3>
-  <div class="grid g3">${questsSnap.docs.map(d=>{const q=d.data();return `<div class="card"><p style="font-weight:700">${esc(q.title)}</p><p class="muted" style="font-size:.8rem">${esc(q.category)} · ${esc(q.difficulty)}</p><div class="row" style="margin-top:8px"><span class="pill xp">+${q.xpReward} XP</span><span class="pill rp">+${q.rpReward} RP</span></div></div>`;}).join('')||'<p class="muted">No active quests.</p>'}</div>
+  <div class="grid g3">${questsSnap.docs.map(d=>questCard(d.data())).join('')||'<p class="muted">No active quests.</p>'}</div>
+  <p style="margin-top:10px"><a class="link" onclick="switchTab('quests')">Browse all quests: pick at-home or gym workouts, category and difficulty</a></p>
   ${nextReward?`<h3 style="margin:18px 0 10px">Next reward</h3><div class="card"><p style="font-weight:700">${esc(nextReward.name)}</p><span class="pill rp" style="margin-top:6px;display:inline-block">${nextReward.cost} RP</span></div>`:''}`;
 }
 // ---- MEMBER: HISTORY ----
@@ -470,21 +471,45 @@ async function renderHistory(){
 }
 
 // ---- MEMBER: QUESTS ----
+// Members choose where they work out (home / gym), a category and a difficulty. The filters live in
+// questFilter so they survive the re-render after a submission.
+let questFilter={loc:'all',cat:'all',diff:'all'};
+function setQuestFilter(k,v){ questFilter[k]=v; renderMemberQuests(); }
+function filterChips(key,options,current){
+  return `<div class="chips filt">${options.map(([v,label])=>`<button type="button" class="chipbtn${current===v?' on':''}" onclick="setQuestFilter('${key}','${v}')">${esc(label)}</button>`).join('')}</div>`;
+}
 async function renderMemberQuests(){
   const el = document.getElementById('v-quests');
-  const questsSnap = await db.collection('quests').where('active','==',true).get();
-  const compSnap = await db.collection('completions').where('userId','==',me.id).get();
+  const [questsSnap,compSnap] = await Promise.all([
+    db.collection('quests').where('active','==',true).get(),
+    db.collection('completions').where('userId','==',me.id).get()]);
   const comps = compSnap.docs.map(d=>d.data());
-  el.innerHTML = `<h2 style="margin-bottom:12px">Quests</h2><div class="grid g3">${questsSnap.docs.map(d=>{
-    const q=d.data(), qid=d.id;
+  const f=questFilter;
+  const all=questsSnap.docs.map(d=>({id:d.id,q:d.data()}));
+  const diffRank={Easy:0,Medium:1,Hard:2};
+  const shown=all.filter(({q})=>(f.loc==='all'||(q.location||'gym')===f.loc)&&(f.cat==='all'||q.category===f.cat)&&(f.diff==='all'||q.difficulty===f.diff))
+    .sort((a,b)=>(diffRank[a.q.difficulty]||0)-(diffRank[b.q.difficulty]||0)||a.q.title.localeCompare(b.q.title));
+  const count=l=>all.filter(({q})=>(q.location||'gym')===l).length;
+  el.innerHTML = `<h2 style="margin-bottom:12px">Quests</h2>
+  <div class="card" style="margin-bottom:14px">
+    <p class="muted" style="margin-bottom:6px">Where are you working out?</p>
+    ${filterChips('loc',[['all','All ('+all.length+')'],['home','At home ('+count('home')+')'],['gym','At the gym ('+count('gym')+')']],f.loc)}
+    <p class="muted" style="margin:10px 0 6px">Category</p>
+    ${filterChips('cat',[['all','All'],...CATS.map(c=>[c,c])],f.cat)}
+    <p class="muted" style="margin:10px 0 6px">Difficulty</p>
+    ${filterChips('diff',[['all','All'],...Object.keys(DIFFS).map(d=>[d,d+' · '+DIFFS[d].xp+' XP'])],f.diff)}
+  </div>
+  ${pointsGuide()}
+  <p class="muted" style="margin-bottom:8px">${shown.length} quest${shown.length===1?'':'s'}</p>
+  <div class="grid g3">${shown.map(({id:qid,q})=>{
     const pending = comps.find(c=>c.questId===qid && c.status==='pending');
     const approvedNonRepeat = !q.repeatable && comps.find(c=>c.questId===qid && c.status==='approved');
     let btn;
     if(approvedNonRepeat) btn=`<span class="pill ok">Completed</span>`;
     else if(pending) btn=`<span class="pill pending">Pending verification</span>`;
     else btn=`<button class="btn primary small" onclick="submitQuest('${qid}')">Submit completion</button>`;
-    return `<div class="card"><p style="font-weight:700">${esc(q.title)}</p><p class="muted" style="font-size:.8rem">${esc(q.category)} · ${esc(q.difficulty)}</p><div class="row" style="margin:8px 0"><span class="pill xp">+${q.xpReward} XP</span><span class="pill rp">+${q.rpReward} RP</span></div>${btn}</div>`;
-  }).join('')||'<p class="muted">No quests available.</p>'}</div>`;
+    return questCard(q,btn);
+  }).join('')||'<p class="muted" style="grid-column:1/-1">No quests match those filters. Try another category or difficulty.</p>'}</div>`;
 }
 async function submitQuest(questId){
   await run(async()=>{ await api('POST','/api/quests/'+questId+'/submit'); toast('Submitted for staff verification'); renderMemberQuests(); }, ()=>renderMemberQuests());
@@ -537,25 +562,36 @@ async function renderStaffDash(){
 // ---- STAFF: QUESTS CRUD ----
 async function renderStaffQuests(){
   const snap = await db.collection('quests').get();
+  const docs=snap.docs.map(d=>({id:d.id,q:d.data()})).sort((a,b)=>(a.q.location||'gym').localeCompare(b.q.location||'gym')||a.q.title.localeCompare(b.q.title));
   document.getElementById('v-squests').innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Manage Quests</h2><button class="btn primary small" onclick="questForm()">+ New quest</button></div>
-  <div class="grid g3">${snap.docs.map(d=>{const q=d.data();return `<div class="card"><p style="font-weight:700">${esc(q.title)}</p><p class="muted" style="font-size:.8rem">${esc(q.category)} · ${esc(q.difficulty)}</p><div class="row" style="margin:8px 0"><span class="pill xp">+${q.xpReward} XP</span><span class="pill rp">+${q.rpReward} RP</span></div>
-  <div class="row"><button class="btn small" onclick="toggleQuest('${d.id}',${!q.active})">${q.active?'Deactivate':'Activate'}</button><button class="btn danger small" onclick="deleteQuest('${d.id}')">Delete</button></div></div>`;}).join('')}</div>`;
+  ${pointsGuide()}
+  <div class="grid g3">${docs.map(({id,q})=>questCard(q,`<p class="muted" style="font-size:.75rem;margin-bottom:6px">${q.active?'Active':'Inactive'}${q.repeatable?' · repeatable':' · one-time'}</p>
+  <div class="row"><button class="btn small" onclick="questForm('${id}')">Edit</button><button class="btn small" onclick="toggleQuest('${id}',${!q.active})">${q.active?'Deactivate':'Activate'}</button><button class="btn danger small" onclick="deleteQuest('${id}')">Delete</button></div>`)).join('')}</div>`;
 }
-function questForm(){
-  openModal(`<h3 style="margin-bottom:12px">New Quest</h3>
-  <div class="field"><label>Title</label><input id="qf-title"></div>
-  <div class="field"><label>Category</label><select id="qf-cat"><option>Cardio</option><option>Strength</option><option>Upper Body</option><option>Lower Body</option><option>Glutes</option><option>Flexibility</option></select></div>
-  <div class="field"><label>Difficulty</label><select id="qf-diff"><option>Easy</option><option>Medium</option><option>Hard</option></select></div>
-  <div class="field"><label>Repeatable</label><select id="qf-rep"><option value="true">Yes</option><option value="false">No</option></select></div>
-  <button class="btn primary" style="width:100%" onclick="saveQuest()">Create</button>`);
+const opts=(list,sel)=>list.map(v=>`<option ${v===sel?'selected':''}>${esc(v)}</option>`).join('');
+async function questForm(id){
+  let q={title:'',category:CATS[0],difficulty:'Easy',location:'gym',repeatable:true};
+  if(id){ const d=await db.doc('quests/'+id).get(); if(d.exists) q={...q,...d.data()}; }
+  openModal(`<h3 style="margin-bottom:12px">${id?'Edit':'New'} Quest</h3>
+  <div class="field"><label>Title</label><input id="qf-title" maxlength="60" value="${esc(q.title)}"></div>
+  <div class="field"><label>Workout type</label><select id="qf-loc"><option value="gym" ${q.location!=='home'?'selected':''}>At the gym</option><option value="home" ${q.location==='home'?'selected':''}>At home</option></select></div>
+  <div class="field"><label>Category</label><select id="qf-cat">${opts(CATS,q.category)}</select></div>
+  <div class="field"><label>Difficulty</label><select id="qf-diff" onchange="questPayPreview()">${opts(Object.keys(DIFFS),q.difficulty)}</select><p class="muted" id="qf-pay" style="font-size:.8rem;margin-top:4px"></p></div>
+  <div class="field"><label>Repeatable</label><select id="qf-rep"><option value="true" ${q.repeatable!==false?'selected':''}>Yes</option><option value="false" ${q.repeatable===false?'selected':''}>No</option></select></div>
+  <button class="btn primary" style="width:100%" onclick="saveQuest(${id?`'${id}'`:'null'})">${id?'Save changes':'Create'}</button>`);
+  questPayPreview();
 }
-async function saveQuest(){
+function questPayPreview(){ const d=document.getElementById('qf-diff').value, r=DIFFS[d]; document.getElementById('qf-pay').textContent='Pays '+r.xp+' XP and '+r.rp+' RP when staff approve it.'; }
+async function saveQuest(id){
   const title=document.getElementById('qf-title').value.trim(); if(!title){toast('Title required');return;}
-  await db.doc('quests/'+uid()).set({title,category:document.getElementById('qf-cat').value,difficulty:document.getElementById('qf-diff').value,xpReward:10,rpReward:10,active:true,repeatable:document.getElementById('qf-rep').value==='true',createdAt:Date.now()});
-  closeModal(); toast('Quest created'); renderStaffQuests();
+  const body={title,category:document.getElementById('qf-cat').value,difficulty:document.getElementById('qf-diff').value,location:document.getElementById('qf-loc').value,repeatable:document.getElementById('qf-rep').value==='true'};
+  await run(async()=>{
+    if(id) await api('PATCH','/api/quests/'+id,body); else await api('POST','/api/quests',body);
+    closeModal(); toast(id?'Quest updated':'Quest created'); renderStaffQuests();
+  });
 }
-async function toggleQuest(id,val){ await db.doc('quests/'+id).update({active:val}); renderStaffQuests(); }
-async function deleteQuest(id){ await db.doc('quests/'+id).delete(); renderStaffQuests(); }
+async function toggleQuest(id,val){ await run(async()=>{ await api('PATCH','/api/quests/'+id,{active:val}); renderStaffQuests(); }); }
+async function deleteQuest(id){ await run(async()=>{ await db.doc('quests/'+id).delete(); renderStaffQuests(); }); }
 
 // ---- STAFF: VERIFICATIONS ----
 async function renderVerify(){
@@ -565,7 +601,7 @@ async function renderVerify(){
   const el = document.getElementById('v-verify');
   const rows = await Promise.all(snap.docs.map(async d=>{
     const c=d.data(); const [u,q] = await Promise.all([db.doc('users/'+c.userId).get(), db.doc('quests/'+c.questId).get()]);
-    return {id:d.id,c,user:u.data(),title:q.data()?.title};
+    return {id:d.id,c,user:u.data(),title:c.title||q.data()?.title};
   }));
   const srows = await Promise.all(ssnap.docs.map(async d=>{
     const c=d.data(); const [u,s] = await Promise.all([db.doc('users/'+c.userId).get(), db.doc('seasonal/'+c.seasonalId).get()]);
@@ -577,7 +613,7 @@ async function renderVerify(){
   }));
   if(!rows.length && !srows.length && !rrows.length){ el.innerHTML='<h2 style="margin-bottom:12px">Verifications</h2><p class="muted">No pending submissions.</p>'; return; }
   el.innerHTML = `<h2 style="margin-bottom:12px">Verifications</h2><div class="grid g3">
-  ${rows.map(r=>`<div class="card"><p style="font-weight:700">${esc(r.title||'Quest')}</p><p class="muted" style="font-size:.8rem">${esc(r.user?.name||'Member')}</p><p class="muted" style="font-size:.75rem">${new Date(r.c.submittedAt).toLocaleString()}</p>
+  ${rows.map(r=>`<div class="card"><p style="font-weight:700">${esc(r.title||'Quest')}</p><div class="row" style="gap:6px;margin:4px 0">${locPill(r.c.location)}${r.c.difficulty?diffPill(r.c.difficulty):''}${r.c.category?`<span class="pill">${esc(r.c.category)}</span>`:''}</div><p class="muted" style="font-size:.8rem">${esc(r.user?.name||'Member')}</p><p class="muted" style="font-size:.75rem">${new Date(r.c.submittedAt).toLocaleString()}</p>
   <div class="row" style="margin-top:10px"><button class="btn primary small" onclick="verifyDecision('${r.id}','approved')">Approve</button><button class="btn danger small" onclick="verifyDecision('${r.id}','rejected')">Reject</button></div></div>`).join('')}
   ${srows.map(r=>`<div class="card"><p style="font-weight:700;display:flex;align-items:center;gap:8px"><span style="color:var(--xp);display:inline-flex">${svgIcon('medal',18)}</span>${esc(r.title||'Seasonal')}</p><p class="muted" style="font-size:.8rem">${esc(r.user?.name||'Member')}</p><p class="muted" style="font-size:.75rem">${new Date(r.c.submittedAt).toLocaleString()}</p>
   <div class="row" style="margin-top:10px"><button class="btn primary small" onclick="verifySeasonalDecision('${r.id}','approved')">Approve</button><button class="btn danger small" onclick="verifySeasonalDecision('${r.id}','rejected')">Reject</button></div></div>`).join('')}
@@ -670,7 +706,7 @@ async function renderSeasonalMember(){
   document.getElementById('v-seasonal').innerHTML = `<h2 style="margin-bottom:12px">Seasonal Challenges</h2><div class="grid g3">${active.map(d=>{
     const s=d.data(); const c=comps.find(x=>x.seasonalId===d.id);
     let btn = !c ? `<button class="btn primary small" onclick="submitSeasonal('${d.id}')">Submit completion</button>` : `<span class="pill ${c.status==='approved'?'ok':c.status==='rejected'?'rej':'pending'}">${c.status}</span>`;
-    return `<div class="card"><p style="font-weight:700">${esc(s.name)}</p><p class="muted" style="font-size:.8rem">${esc(s.description||'')}</p><p class="muted" style="font-size:.72rem;margin:4px 0">Ends ${new Date(s.endDate).toLocaleDateString()}</p><div class="row" style="margin:6px 0"><span class="pill xp">+${s.xpReward} XP</span><span class="pill rp">+${s.rpReward} RP</span></div>${btn}</div>`;
+    return `<div class="card"><p style="font-weight:700">${esc(s.name)}</p><div style="margin:4px 0">${diffPill(s.difficulty||'Medium')}</div><p class="muted" style="font-size:.8rem">${esc(s.description||'')}</p><p class="muted" style="font-size:.72rem;margin:4px 0">Ends ${new Date(s.endDate).toLocaleDateString()}</p><div class="row" style="margin:6px 0"><span class="pill xp">+${s.xpReward} XP</span><span class="pill rp">+${s.rpReward} RP</span></div>${btn}</div>`;
   }).join('')||'<p class="muted">No active seasonal challenges right now.</p>'}</div>`;
 }
 async function submitSeasonal(seasonalId){
@@ -703,19 +739,22 @@ async function renderSeasonalStaff(){
   const snap = await db.collection('seasonal').get();
   const now=Date.now();
   document.getElementById('v-sseasonal').innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Seasonal Challenges</h2><button class="btn primary small" onclick="seasonalForm()">+ New challenge</button></div>
-  <div class="grid g3">${snap.docs.map(d=>{const s=d.data(); const active=s.startDate<=now&&now<=s.endDate;return `<div class="card"><p style="font-weight:700">${esc(s.name)}</p><p class="muted" style="font-size:.75rem">${new Date(s.startDate).toLocaleDateString()} → ${new Date(s.endDate).toLocaleDateString()}</p><span class="pill ${active?'ok':'rej'}">${active?'Active':'Inactive'}</span> <button class="btn small" style="margin-left:8px" onclick="deleteSeasonal('${d.id}')">Delete</button></div>`;}).join('')||'<p class="muted">None yet.</p>'}</div>`;
+  <div class="grid g3">${snap.docs.map(d=>{const s=d.data(); const active=s.startDate<=now&&now<=s.endDate;return `<div class="card"><p style="font-weight:700">${esc(s.name)}</p><p class="muted" style="font-size:.75rem">${new Date(s.startDate).toLocaleDateString()} → ${new Date(s.endDate).toLocaleDateString()}</p>${diffPill(s.difficulty||'Medium')} <span class="pill ${active?'ok':'rej'}">${active?'Active':'Inactive'}</span> <button class="btn small" style="margin-left:8px" onclick="deleteSeasonal('${d.id}')">Delete</button></div>`;}).join('')||'<p class="muted">None yet.</p>'}</div>`;
 }
 function seasonalForm(){
   openModal(`<h3 style="margin-bottom:12px">New Seasonal Challenge</h3><div class="field"><label>Name</label><input id="sf-name"></div><div class="field"><label>Description</label><input id="sf-desc"></div>
+  <div class="field"><label>Difficulty</label><select id="sf-diff" onchange="seasonalPayPreview()">${Object.keys(SEASONAL_DIFFS).map(d=>`<option ${d==='Medium'?'selected':''}>${d}</option>`).join('')}</select><p class="muted" id="sf-pay" style="font-size:.8rem;margin-top:4px"></p></div>
   <div class="field"><label>Start date</label><input id="sf-start" type="date"></div><div class="field"><label>End date</label><input id="sf-end" type="date"></div>
   <button class="btn primary" style="width:100%" onclick="saveSeasonal()">Create</button>`);
+  seasonalPayPreview();
 }
+function seasonalPayPreview(){ const r=SEASONAL_DIFFS[document.getElementById('sf-diff').value]; document.getElementById('sf-pay').textContent='Pays '+r.xp+' XP and '+r.rp+' RP when staff approve it.'; }
 async function saveSeasonal(){
   const name=document.getElementById('sf-name').value.trim(); if(!name){toast('Name required');return;}
   const start=document.getElementById('sf-start').value, end=document.getElementById('sf-end').value;
   if(!start||!end){toast('Pick a start and end date');return;}
   await run(async()=>{
-    await api('POST','/api/seasonal',{name,description:document.getElementById('sf-desc').value.trim(),start,end});
+    await api('POST','/api/seasonal',{name,description:document.getElementById('sf-desc').value.trim(),difficulty:document.getElementById('sf-diff').value,start,end});
     closeModal(); toast('Seasonal challenge created'); renderSeasonalStaff();
   });
 }
@@ -827,7 +866,23 @@ async function renderRank(){
 
 // ---- MEMBER PROFILE ----
 const GOALS=['Build strength','Lose weight','Improve cardio','Get more flexible','Stay active'];
-const CATS=['Cardio','Strength','Upper Body','Lower Body','Glutes','Flexibility'];
+const CATS=['Cardio','Strength','Upper Body','Lower Body','Glutes','Core','Full Body','Flexibility'];
+// Workout type + difficulty. Points come from the difficulty (the server enforces the same table).
+const LOCS={home:'At home',gym:'At the gym'};
+const DIFFS={Easy:{xp:10,rp:10},Medium:{xp:25,rp:25},Hard:{xp:50,rp:50}};
+const SEASONAL_DIFFS={Easy:{xp:15,rp:15},Medium:{xp:25,rp:25},Hard:{xp:40,rp:40}};
+const DIFF_CLS={Easy:'ok',Medium:'pending',Hard:'rej'};
+const locPill=l=>`<span class="pill loc ${l==='home'?'home':'gym'}">${LOCS[l]||LOCS.gym}</span>`;
+const diffPill=d=>`<span class="pill ${DIFF_CLS[d]||'ok'}">${esc(d||'Easy')}</span>`;
+function questCard(q,extra){
+  return `<div class="card quest"><p style="font-weight:700">${esc(q.title)}</p>
+  <div class="row" style="margin:6px 0;gap:6px">${locPill(q.location)}${diffPill(q.difficulty)}<span class="pill">${esc(q.category)}</span></div>
+  <div class="row" style="margin:8px 0"><span class="pill xp">+${q.xpReward} XP</span><span class="pill rp">+${q.rpReward} RP</span></div>${extra||''}</div>`;
+}
+function pointsGuide(){
+  return `<div class="card" style="margin-bottom:14px"><p style="font-weight:700;margin-bottom:6px">Points by difficulty</p><div class="row" style="gap:10px">${Object.entries(DIFFS).map(([d,r])=>`<span>${diffPill(d)} <span class="pill xp">${r.xp} XP</span> <span class="pill rp">${r.rp} RP</span></span>`).join('')}</div>
+  <p class="muted" style="font-size:.78rem;margin-top:6px">Harder quests pay more. Staff verify each one, and up to 3 quests a day earn points.</p></div>`;
+}
 function lbName(u,id){ if(me&&me.role==='staff') return u.name; if(u.hideOnBoard&&id!==me.id) return 'Hidden hero'; return u.nickname||u.name; }
 async function profileData(userId,u){
   const wk=Date.now()-7*86400000;
@@ -840,11 +895,12 @@ async function profileData(userId,u){
     db.collection('rewards').where('active','==',true).get(),
     db.collection('team_ups').where('memberIds','array-contains',userId).get()]);
   const cat={}; qs.docs.forEach(d=>cat[d.id]=d.data().category);
-  const mix={}; c.docs.forEach(d=>{const n=cat[d.data().questId]||'Other'; mix[n]=(mix[n]||0)+1;});
+  const mix={}, where={home:0,gym:0}, lvl={Easy:0,Medium:0,Hard:0};
+  c.docs.forEach(d=>{const x=d.data(), n=x.category||cat[x.questId]||'Other'; mix[n]=(mix[n]||0)+1; where[x.location==='home'?'home':'gym']++; if(lvl[x.difficulty]!==undefined) lvl[x.difficulty]++;});
   const days={}; for(let i=6;i>=0;i--) days[dateIso(Date.now()-i*86400000)]=0;
   xp.docs.forEach(d=>{const t=d.data(), k2=dateIso(t.createdAt); if(k2 in days&&t.amount>0) days[k2]+=t.amount;});
   return {u,id:userId,ach:a.docs.map(d=>d.data()).sort((x,y)=>y.unlockedAt-x.unlockedAt),quests:c.size,visits:k.size,
-    checkDates:new Set(k.docs.map(d=>d.data().date)),mix,days,rewards:rw.docs.map(d=>d.data()).sort((x,y)=>x.cost-y.cost),
+    checkDates:new Set(k.docs.map(d=>d.data().date)),mix,where,lvl,days,rewards:rw.docs.map(d=>d.data()).sort((x,y)=>x.cost-y.cost),
     teams:tm.docs.map(d=>d.data())};
 }
 function statTile(img,label,val){ return `<div class="card tile"><img src="${IMG}${img}.png" alt=""><div><p class="muted">${label}</p><h3>${val}</h3></div></div>`; }
@@ -879,6 +935,7 @@ function profileHTML(p,own){
   <div class="grid g2" style="margin-top:14px">
     ${sec('Check-ins, last 28 days',`<div class="cal">${cal}</div><p class="muted" style="margin-top:8px;font-size:.8rem">Streak ${u.streak||0} day(s) · best ${u.longestStreak||0} · ${p.visits} visit(s) total</p>`)}
     ${sec('XP this week',`<div class="wk">${Object.entries(p.days).map(([d,v])=>`<div><i style="height:${Math.max(4,Math.round(v/maxXp*70))}px"></i><span>${'SMTWTFS'[new Date(d+'T12:00:00Z').getUTCDay()]}</span></div>`).join('')}</div><p class="muted" style="margin-top:8px;font-size:.8rem">${Object.values(p.days).reduce((s,v)=>s+v,0)} XP in the last 7 days</p>`)}
+    ${sec('Home vs gym',`<div class="row" style="gap:8px">${locPill('home')}<b>${p.where.home}</b>${locPill('gym')}<b>${p.where.gym}</b></div><div class="row" style="gap:8px;margin-top:8px">${Object.entries(p.lvl).map(([d,v])=>`${diffPill(d)}<b>${v}</b>`).join('')}</div><p class="muted" style="margin-top:8px;font-size:.8rem">Approved quests by where you trained and how hard they were.</p>`)}
     ${sec('Workout mix',mixRows.length?mixRows.map(([n,v])=>`<div class="mixrow"><span>${esc(n)}</span><div class="bar mini"><div style="width:${Math.round(v/mixTotal*100)}%"></div></div><b>${v}</b></div>`).join(''):'<p class="muted">Complete quests to see your mix.</p>')}
     ${sec('Next reward',next?`<p><b>${esc(next.name)}</b></p><div class="bar"><div style="width:${nextPct}%"></div></div><p class="muted" style="margin-top:6px;font-size:.8rem">${u.rp||0} / ${next.cost} RP</p>`:cheapest?'<p>You can afford every reward in the store.</p>':'<p class="muted">No rewards listed yet.</p>')}
     ${sec('Loyalty stamps',`<div class="stamps">${Array.from({length:12},(_,i)=>`<span class="${i<stamps?'on':''}"></span>`).join('')}</div><p class="muted" style="margin-top:8px;font-size:.8rem">${stamps}/12 toward your next +500 RP bonus</p>`)}
@@ -921,7 +978,7 @@ async function renderProfile(){
     <span class="pill ${ms.status==='Active'?'ok':ms.status==='Expiring Soon'?'pending':'rej'}">${ms.status}</span>
     <p class="muted" style="margin-top:8px;font-size:.85rem">${ms.status==='Expired'?'Expired '+dateStr(expiry):ms.days+' day(s) remaining · expires '+dateStr(expiry)}</p>
     <p class="muted" style="margin-top:10px;font-size:.8rem">Renew in person at the front desk. Staff extend your membership by 30 days and add a loyalty stamp.</p></div>
-  <h3 style="margin:16px 0 8px">Quest history</h3><div class="card">${compSnap.docs.length?compSnap.docs.map(d=>{const c=d.data();return `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:2px dashed var(--border)"><span style="font-size:.85rem">${dateStr(c.submittedAt)}</span><span class="pill ${c.status==='approved'?'ok':c.status==='rejected'?'rej':'pending'}">${c.status}</span></div>`;}).join(''):'<p class="muted">No history yet.</p>'}</div>
+  <h3 style="margin:16px 0 8px">Quest history</h3><div class="card">${compSnap.docs.length?compSnap.docs.map(d=>{const c=d.data();return `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:2px dashed var(--border)"><span style="font-size:.85rem">${dateStr(c.submittedAt)}${c.title?' · '+esc(c.title):''}${c.status==='approved'&&c.xpAwarded?' · +'+c.xpAwarded+' XP / +'+c.rpAwarded+' RP':''}</span><span class="pill ${c.status==='approved'?'ok':c.status==='rejected'?'rej':'pending'}">${c.status}</span></div>`;}).join(''):'<p class="muted">No history yet.</p>'}</div>
   <h3 style="margin:16px 0 8px">Redemption history</h3><div class="card">${redSnap.docs.length?redSnap.docs.map(d=>{const r=d.data();return `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:2px dashed var(--border)"><span style="font-size:.85rem">${esc(r.rewardName)}</span><span class="row" style="gap:6px"><span class="pill ${r.status==='approved'?'ok':r.status==='pending'?'pending':'rej'}">${r.status}</span>${r.status==='pending'?`<button class="btn small" onclick="cancelRedemption('${d.id}')">Cancel</button>`:''}</span></div>`;}).join(''):'<p class="muted">No redemptions yet.</p>'}</div>`;
 }
 async function viewMember(id){
@@ -941,9 +998,12 @@ async function renderMembers(){
 
 
 
-function boardControls(fn,range,metric){
-  return `<div class="row" style="margin-bottom:12px"><select style="width:auto" onchange="${fn}(this.value,'${metric}')"><option value="today" ${range==='today'?'selected':''}>Today</option><option value="week" ${range==='week'?'selected':''}>This week</option><option value="month" ${range==='month'?'selected':''}>This month</option></select>
-  <select style="width:auto" onchange="${fn}('${range}',this.value)"><option value="xp" ${metric==='xp'?'selected':''}>XP earned</option><option value="quests" ${metric==='quests'?'selected':''}>Quests completed</option></select></div>`;
+function boardControls(fn,range,metric,type){
+  type=type||'all';
+  const sel=(cur,opts,make)=>`<select style="width:auto" onchange="${make}">${opts.map(([v,l])=>`<option value="${v}" ${cur===v?'selected':''}>${l}</option>`).join('')}</select>`;
+  return `<div class="row" style="margin-bottom:12px">${sel(range,[['today','Today'],['week','This week'],['month','This month']],`${fn}(this.value,'${metric}','${type}')`)}
+  ${sel(metric,[['xp','XP earned'],['quests','Quests completed']],`${fn}('${range}',this.value,'${type}')`)}
+  ${sel(type,[['all','All workouts'],['home','At home'],['gym','At the gym']],`${fn}('${range}','${metric}',this.value)`)}</div>`;
 }
 function podiumHTML(rows,metric){
   const meds=[IMG+'trophy.png',IMG+'medal2.png',IMG+'medal3.png'];
@@ -953,19 +1013,19 @@ function podiumHTML(rows,metric){
 function boardList(rows,metric,highlightId,staff){
   return rows.length?rows.map((r,i)=>`<div class="lbrow${r.userId===highlightId?' me':''}"><span class="pos">#${i+1}</span><span class="who"><img class="av" src="${avatarFor(r.u,r.userId)}" alt=""><span><b>${esc(lbName(r.u,r.userId))}</b><br><span class="muted" style="font-size:.75rem">Lvl ${r.u.level}${staff?' · '+r.u.rp+' RP':''}</span></span></span>${rankChip(r.u)}<b class="val">${r.val}${metric==='xp'?' XP':''}</b></div>`).join(''):'<p class="muted">No activity in this period yet.</p>';
 }
-async function renderLeaderboard(range='week',metric='xp'){
-  let res; try{ res=await api('GET','/api/leaderboard?range='+encodeURIComponent(range)+'&metric='+encodeURIComponent(metric)); }catch(e){ toast(e.message); return; }
+async function renderLeaderboard(range='week',metric='xp',type='all'){
+  let res; try{ res=await api('GET','/api/leaderboard?range='+encodeURIComponent(range)+'&metric='+encodeURIComponent(metric)+'&type='+encodeURIComponent(type)); }catch(e){ toast(e.message); return; }
   const rows=res.rows;
-  document.getElementById('v-leaderboard').innerHTML=`<h2 style="margin-bottom:10px">Leaderboard</h2>${res.resetAt?`<p class="muted" style="margin-bottom:10px;font-size:.82rem">Fresh start: the leaderboard was reset on ${new Date(res.resetAt).toLocaleString()}. Only activity since then counts here. Your XP and level are unchanged.</p>`:''}${boardControls('renderLeaderboard',range,metric)}${podiumHTML(rows,metric)}<div class="card">${boardList(rows,metric,me.id,false)}</div>`;
+  document.getElementById('v-leaderboard').innerHTML=`<h2 style="margin-bottom:10px">Leaderboard</h2>${res.resetAt?`<p class="muted" style="margin-bottom:10px;font-size:.82rem">Fresh start: the leaderboard was reset on ${new Date(res.resetAt).toLocaleString()}. Only activity since then counts here. Your XP and level are unchanged.</p>`:''}${type!=='all'?`<p class="muted" style="margin-bottom:10px;font-size:.82rem">${LOCS[type]} board: counts only approved quests done ${type==='home'?'at home':'at the gym'}${metric==='xp'?' (check-ins and bonuses are left out)':''}.</p>`:''}${boardControls('renderLeaderboard',range,metric,type)}${podiumHTML(rows,metric)}<div class="card">${boardList(rows,metric,me.id,false)}</div>`;
 }
-async function renderStaffLeaderboard(range='month',metric='xp'){
-  let res; try{ res=await api('GET','/api/leaderboard?range='+encodeURIComponent(range)+'&metric='+encodeURIComponent(metric)); }catch(e){ toast(e.message); return; }
+async function renderStaffLeaderboard(range='month',metric='xp',type='all'){
+  let res; try{ res=await api('GET','/api/leaderboard?range='+encodeURIComponent(range)+'&metric='+encodeURIComponent(metric)+'&type='+encodeURIComponent(type)); }catch(e){ toast(e.message); return; }
   const rows=res.rows;
-  document.getElementById('v-sleader').innerHTML=`<h2 style="margin-bottom:10px">Member leaderboard</h2>${boardControls('renderStaffLeaderboard',range,metric)}${podiumHTML(rows,metric)}
-  <div class="card" style="margin-bottom:14px"><h3>Top 3 rewards</h3><p class="muted" style="margin:4px 0 10px">1st place gets 100 RP, 2nd gets 75 RP, 3rd gets 50 RP. Awarding adds the points to each member's balance, notifies them, and is logged. Each period can be awarded once.</p>
+  document.getElementById('v-sleader').innerHTML=`<h2 style="margin-bottom:10px">Member leaderboard</h2>${boardControls('renderStaffLeaderboard',range,metric,type)}${podiumHTML(rows,metric)}
+  ${type!=='all'?`<p class="muted" style="margin-bottom:14px;font-size:.82rem">Top-3 awards and resets use the combined board. Switch to "All workouts" to award or reset.</p>`:`<div class="card" style="margin-bottom:14px"><h3>Top 3 rewards</h3><p class="muted" style="margin:4px 0 10px">1st place gets 100 RP, 2nd gets 75 RP, 3rd gets 50 RP. Awarding adds the points to each member's balance, notifies them, and is logged. Each period can be awarded once.</p>
   ${res.awarded?`<div class="row" style="align-items:center"><span class="pill ok">Awarded ${dateStr(res.awarded.createdAt)}</span><button class="btn small" onclick="resetAwardForm('${range}','${metric}')">Reset award</button></div>`:`<button class="btn primary" ${rows.length?'':'disabled'} onclick="awardTop3('${range}','${metric}')">Award top ${Math.min(3,rows.length)||3}</button>`}</div>
   <div class="card" style="margin-bottom:14px"><h3>Reset leaderboard</h3><p class="muted" style="margin:4px 0 10px">Starts a fresh round for every board (today, week, month · XP and quests). Nobody loses XP, levels, RP or rewards; the boards just count from the moment you reset. ${res.resetAt?`Last reset: <b>${new Date(res.resetAt).toLocaleString()}</b>.`:'Not reset yet.'}</p>
-  <div class="row"><button class="btn primary" onclick="resetBoardForm('${range}','${metric}')">Reset leaderboard</button>${res.resetAt?`<button class="btn" onclick="undoBoardResetForm('${range}','${metric}')">Undo reset</button>`:''}</div></div>
+  <div class="row"><button class="btn primary" onclick="resetBoardForm('${range}','${metric}')">Reset leaderboard</button>${res.resetAt?`<button class="btn" onclick="undoBoardResetForm('${range}','${metric}')">Undo reset</button>`:''}</div></div>`}
   <div class="card">${boardList(rows,metric,null,true)}</div>`;
 }
 function resetBoardForm(range,metric){

@@ -41,6 +41,23 @@ Changing `STAFF_PASSWORD` later and redeploying updates the staff password.
 * Numbers use the Jersey 10 pixel font (`public/fonts/`) because the main pixel font draws 5 and 6 like the letter S.
 * The app refreshes notifications every 20 s while the tab is visible (each refresh is one function call).
 
+## Quests: workout type, category and difficulty
+
+* Every quest has a **workout type** (At home / At the gym), a **category** (Cardio, Strength, Upper Body, Lower Body, Glutes, Core, Full Body, Flexibility) and a **difficulty**.
+* **Points come from the difficulty**, and the server sets them (staff cannot type a custom payout):
+
+  | Difficulty | Quest XP / RP | Seasonal challenge XP / RP |
+  |---|---|---|
+  | Easy | 10 / 10 | 15 / 15 |
+  | Medium | 25 / 25 | 25 / 25 |
+  | Hard | 50 / 50 | 40 / 40 |
+
+  The tables are `DIFFICULTY` and `SEASONAL_DIFFICULTY` at the top of `netlify/lib/logic.mjs`. Change the numbers there. The 3-quests-a-day cap still applies.
+* Members pick where they train, a category and a difficulty on the **Quests** tab. Staff create and edit quests under **Quests** (staff). Changing a quest's difficulty re-prices it.
+* Leaderboards have an **All workouts / At home / At the gym** filter. Home and gym boards count only approved quests done there. Top-3 awards and resets stay on the combined board.
+* A submission keeps the quest's title, type, category and difficulty, so history, profile stats and boards still work after a quest is edited or deleted. The profile shows a Home vs gym and difficulty split.
+* Existing sites are upgraded on the first request: old quests become gym quests and are re-priced by difficulty; old seasonal challenges keep their points. New sites get 12 starter quests (home and gym).
+
 ## Known limits
 
 * Registration is open to anyone with the URL.

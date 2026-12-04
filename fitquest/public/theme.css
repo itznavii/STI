@@ -105,3 +105,11 @@ a.link{color:var(--plum)}
 .chips span{display:inline-block;padding:5px 12px;border:3px solid var(--ink);border-radius:6px;background:#fff;font-family:var(--font-d);font-weight:600;cursor:pointer}
 .chips input:checked+span{background:var(--gold)}.chips input:focus-visible+span{outline:3px solid var(--magenta)}
 .chk{display:flex!important;align-items:center;gap:8px;font-family:var(--font-b)!important;font-weight:700!important}
+/* quest filters, workout type and difficulty tags */
+.chips.filt{display:flex;flex-wrap:wrap;gap:6px}
+.chipbtn{font-family:var(--font-d);font-weight:600;font-size:.88rem;background:#fff;color:var(--ink);border:3px solid var(--ink);border-radius:6px;padding:4px 11px;cursor:pointer;box-shadow:0 2px 0 var(--ink)}
+.chipbtn:hover{background:var(--surface2)}
+.chipbtn.on{background:var(--gold);transform:translateY(2px);box-shadow:none}
+.pill.loc.home{background:var(--cyan);color:var(--ink)}
+.pill.loc.gym{background:var(--xp-dim);color:var(--xp-ink)}
+.card.quest .pill{font-size:.72rem}
