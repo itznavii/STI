@@ -44,19 +44,21 @@ Changing `STAFF_PASSWORD` later and redeploying updates the staff password.
 ## Quests: workout type, category and difficulty
 
 * Every quest has a **workout type** (At home / At the gym), a **category** (Cardio, Strength, Upper Body, Lower Body, Glutes, Core, Full Body, Flexibility) and a **difficulty**.
-* **Points come from the difficulty**, and the server sets them (staff cannot type a custom payout):
+* **Points come from the difficulty**, set by the server (staff cannot type a custom payout):
 
-  | Difficulty | Quest XP / RP | Seasonal challenge XP / RP |
+  | Difficulty | XP | RP (gym quests only) |
   |---|---|---|
-  | Easy | 10 / 10 | 15 / 15 |
-  | Medium | 25 / 25 | 25 / 25 |
-  | Hard | 50 / 50 | 40 / 40 |
+  | Easy | 5 | 5 |
+  | Medium | 10 | 10 |
+  | Hard | 15 | 15 |
 
-  The tables are `DIFFICULTY` and `SEASONAL_DIFFICULTY` at the top of `netlify/lib/logic.mjs`. Change the numbers there. The 3-quests-a-day cap still applies.
-* Members pick where they train, a category and a difficulty on the **Quests** tab. Staff create and edit quests under **Quests** (staff). Changing a quest's difficulty re-prices it.
+  Per the FitQuest spec, **at-home quests earn XP only (no RP)**. The table is `DIFFICULTY` at the top of `netlify/lib/logic.mjs`.
+* **Daily cap: 30 RP per day** from quests (`DAILY_RP_CAP`). After that, quests still give XP. The cap is checked when staff approve a quest; the last quest before the cap may pay only part of its RP.
+* Members pick where they train, a category and a difficulty on the **Quests** tab. Staff create and edit quests under **Quests** (staff). Changing a quest's difficulty or type re-prices it.
 * Leaderboards have an **All workouts / At home / At the gym** filter. Home and gym boards count only approved quests done there. Top-3 awards and resets stay on the combined board.
-* A submission keeps the quest's title, type, category and difficulty, so history, profile stats and boards still work after a quest is edited or deleted. The profile shows a Home vs gym and difficulty split.
-* Existing sites are upgraded on the first request: old quests become gym quests and are re-priced by difficulty; old seasonal challenges keep their points. New sites get 12 starter quests (home and gym).
+* A submission keeps the quest's title, type, category and difficulty, so history, profile stats and boards still work after a quest is edited or deleted.
+* The Seasonal Challenges feature was removed (limited-time quests can be added under Quests later). Old seasonal records in the database are simply ignored.
+* Existing sites are upgraded on the first request: old quests become gym quests and are re-priced. New sites get 14 starter quests (8 gym, 6 home).
 
 ## Known limits
 

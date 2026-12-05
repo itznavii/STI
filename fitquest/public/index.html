@@ -348,8 +348,8 @@ function enterApp(){
   watchNotifs();
 }
 function buildTabs(){
-  const memberTabs=[['home','Home'],['quests','Quests'],['teamup','Team-Up'],['seasonal','Seasonal'],['rank','Rank'],['leaderboard','Leaderboard'],['rewards','Rewards'],['ach','Achievements'],['referral','Referral'],['loyalty','Loyalty'],['history','History'],['profile','Profile']];
-  const staffTabs=[['dash','Dashboard'],['squests','Quests'],['verify','Verifications'],['sseasonal','Seasonal'],['srewards','Rewards'],['redemptions','Redemptions'],['members','Members'],['sleader','Leaderboard'],['audit','Audit Log']];
+  const memberTabs=[['home','Home'],['quests','Quests'],['teamup','Team-Up'],['rank','Rank'],['leaderboard','Leaderboard'],['rewards','Rewards'],['ach','Achievements'],['referral','Referral'],['loyalty','Loyalty'],['history','History'],['profile','Profile']];
+  const staffTabs=[['dash','Dashboard'],['squests','Quests'],['verify','Verifications'],['srewards','Rewards'],['redemptions','Redemptions'],['members','Members'],['sleader','Leaderboard'],['audit','Audit Log']];
   const tabs = me.role==='staff'?staffTabs:memberTabs;
   document.getElementById('tabs').innerHTML = tabs.map((t,i)=>`<div class="tab${i===0?' active':''}" data-t="${t[0]}" onclick="switchTab('${t[0]}')">${t[1]}</div>`).join('');
   document.getElementById('views').innerHTML = tabs.map(t=>`<div class="view" id="v-${t[0]}"></div>`).join('');
@@ -385,9 +385,9 @@ function switchTab(name){
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t.dataset.t===name));
   document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='v-'+name));
   ({home:renderHome,quests:renderMemberQuests,rewards:renderMemberRewards,ach:renderAch,profile:renderProfile,rank:renderRank,sleader:renderStaffLeaderboard,
-    teamup:renderTeamup,seasonal:renderSeasonalMember,leaderboard:renderLeaderboard,referral:renderReferral,loyalty:renderLoyalty,history:renderHistory,
+    teamup:renderTeamup,leaderboard:renderLeaderboard,referral:renderReferral,loyalty:renderLoyalty,history:renderHistory,
     dash:renderStaffDash,squests:renderStaffQuests,verify:renderVerify,srewards:renderStaffRewards,redemptions:renderRedemptions,members:renderMembers,
-    sseasonal:renderSeasonalStaff,audit:renderAudit})[name]?.();
+    audit:renderAudit})[name]?.();
 }
 async function refreshMe(){
   const r=await api('GET','/api/auth/me'); me=r.user; if(r.tz) APP_TZ=r.tz;
@@ -574,14 +574,14 @@ async function questForm(id){
   if(id){ const d=await db.doc('quests/'+id).get(); if(d.exists) q={...q,...d.data()}; }
   openModal(`<h3 style="margin-bottom:12px">${id?'Edit':'New'} Quest</h3>
   <div class="field"><label>Title</label><input id="qf-title" maxlength="60" value="${esc(q.title)}"></div>
-  <div class="field"><label>Workout type</label><select id="qf-loc"><option value="gym" ${q.location!=='home'?'selected':''}>At the gym</option><option value="home" ${q.location==='home'?'selected':''}>At home</option></select></div>
+  <div class="field"><label>Workout type</label><select id="qf-loc" onchange="questPayPreview()"><option value="gym" ${q.location!=='home'?'selected':''}>At the gym</option><option value="home" ${q.location==='home'?'selected':''}>At home</option></select></div>
   <div class="field"><label>Category</label><select id="qf-cat">${opts(CATS,q.category)}</select></div>
   <div class="field"><label>Difficulty</label><select id="qf-diff" onchange="questPayPreview()">${opts(Object.keys(DIFFS),q.difficulty)}</select><p class="muted" id="qf-pay" style="font-size:.8rem;margin-top:4px"></p></div>
   <div class="field"><label>Repeatable</label><select id="qf-rep"><option value="true" ${q.repeatable!==false?'selected':''}>Yes</option><option value="false" ${q.repeatable===false?'selected':''}>No</option></select></div>
   <button class="btn primary" style="width:100%" onclick="saveQuest(${id?`'${id}'`:'null'})">${id?'Save changes':'Create'}</button>`);
   questPayPreview();
 }
-function questPayPreview(){ const d=document.getElementById('qf-diff').value, r=DIFFS[d]; document.getElementById('qf-pay').textContent='Pays '+r.xp+' XP and '+r.rp+' RP when staff approve it.'; }
+function questPayPreview(){ const r=payFor(document.getElementById('qf-diff').value,document.getElementById('qf-loc').value); document.getElementById('qf-pay').textContent='Pays '+r.xp+' XP'+(r.rp?' and '+r.rp+' RP':' only (at-home workouts earn no RP)')+' when staff approve it.'; }
 async function saveQuest(id){
   const title=document.getElementById('qf-title').value.trim(); if(!title){toast('Title required');return;}
   const body={title,category:document.getElementById('qf-cat').value,difficulty:document.getElementById('qf-diff').value,location:document.getElementById('qf-loc').value,repeatable:document.getElementById('qf-rep').value==='true'};
@@ -596,27 +596,20 @@ async function deleteQuest(id){ await run(async()=>{ await db.doc('quests/'+id).
 // ---- STAFF: VERIFICATIONS ----
 async function renderVerify(){
   const snap = await db.collection('completions').where('status','==','pending').orderBy('submittedAt','asc').get();
-  const ssnap = await db.collection('seasonal_completions').where('status','==','pending').orderBy('submittedAt','asc').get();
   const rsnap = await db.collection('referrals').where('status','==','pending').orderBy('createdAt','asc').get();
   const el = document.getElementById('v-verify');
   const rows = await Promise.all(snap.docs.map(async d=>{
     const c=d.data(); const [u,q] = await Promise.all([db.doc('users/'+c.userId).get(), db.doc('quests/'+c.questId).get()]);
     return {id:d.id,c,user:u.data(),title:c.title||q.data()?.title};
   }));
-  const srows = await Promise.all(ssnap.docs.map(async d=>{
-    const c=d.data(); const [u,s] = await Promise.all([db.doc('users/'+c.userId).get(), db.doc('seasonal/'+c.seasonalId).get()]);
-    return {id:d.id,c,user:u.data(),title:s.data()?.name};
-  }));
   const rrows = await Promise.all(rsnap.docs.map(async d=>{
     const r=d.data(); const [a,b] = await Promise.all([db.doc('users/'+r.referrerId).get(), db.doc('users/'+r.referredId).get()]);
     return {id:d.id,r,referrer:a.data(),friend:b.data()};
   }));
-  if(!rows.length && !srows.length && !rrows.length){ el.innerHTML='<h2 style="margin-bottom:12px">Verifications</h2><p class="muted">No pending submissions.</p>'; return; }
+  if(!rows.length && !rrows.length){ el.innerHTML='<h2 style="margin-bottom:12px">Verifications</h2><p class="muted">No pending submissions.</p>'; return; }
   el.innerHTML = `<h2 style="margin-bottom:12px">Verifications</h2><div class="grid g3">
   ${rows.map(r=>`<div class="card"><p style="font-weight:700">${esc(r.title||'Quest')}</p><div class="row" style="gap:6px;margin:4px 0">${locPill(r.c.location)}${r.c.difficulty?diffPill(r.c.difficulty):''}${r.c.category?`<span class="pill">${esc(r.c.category)}</span>`:''}</div><p class="muted" style="font-size:.8rem">${esc(r.user?.name||'Member')}</p><p class="muted" style="font-size:.75rem">${new Date(r.c.submittedAt).toLocaleString()}</p>
   <div class="row" style="margin-top:10px"><button class="btn primary small" onclick="verifyDecision('${r.id}','approved')">Approve</button><button class="btn danger small" onclick="verifyDecision('${r.id}','rejected')">Reject</button></div></div>`).join('')}
-  ${srows.map(r=>`<div class="card"><p style="font-weight:700;display:flex;align-items:center;gap:8px"><span style="color:var(--xp);display:inline-flex">${svgIcon('medal',18)}</span>${esc(r.title||'Seasonal')}</p><p class="muted" style="font-size:.8rem">${esc(r.user?.name||'Member')}</p><p class="muted" style="font-size:.75rem">${new Date(r.c.submittedAt).toLocaleString()}</p>
-  <div class="row" style="margin-top:10px"><button class="btn primary small" onclick="verifySeasonalDecision('${r.id}','approved')">Approve</button><button class="btn danger small" onclick="verifySeasonalDecision('${r.id}','rejected')">Reject</button></div></div>`).join('')}
   ${rrows.map(r=>`<div class="card"><p style="font-weight:700;display:flex;align-items:center;gap:8px"><span style="color:var(--xp);display:inline-flex">${svgIcon('gift',18)}</span>Referral</p><p style="font-size:.85rem;margin-top:4px"><b>${esc(r.friend?.name||r.r.referredName||'New member')}</b> signed up with the code of <b>${esc(r.referrer?.name||'a member')}</b></p><p class="muted" style="font-size:.75rem">${new Date(r.r.createdAt).toLocaleString()} · approving pays the referrer +100 RP</p>
   <div class="row" style="margin-top:10px"><button class="btn primary small" onclick="referralDecision('${r.id}','approved')">Approve</button><button class="btn danger small" onclick="referralDecision('${r.id}','rejected')">Reject</button></div></div>`).join('')}
   </div>`;
@@ -696,23 +689,6 @@ async function leaveTeam(id){
   await run(async()=>{ await api('POST','/api/teams/'+id+'/leave'); toast('Left team'); renderTeamup(); }, ()=>renderTeamup());
 }
 
-// ---- SEASONAL (member) ----
-async function renderSeasonalMember(){
-  const now=Date.now();
-  const snap = await db.collection('seasonal').get();
-  const active = snap.docs.filter(d=>{const s=d.data(); return s.startDate<=now && now<=s.endDate;});
-  const compSnap = await db.collection('seasonal_completions').where('userId','==',me.id).get();
-  const comps = compSnap.docs.map(d=>d.data());
-  document.getElementById('v-seasonal').innerHTML = `<h2 style="margin-bottom:12px">Seasonal Challenges</h2><div class="grid g3">${active.map(d=>{
-    const s=d.data(); const c=comps.find(x=>x.seasonalId===d.id);
-    let btn = !c ? `<button class="btn primary small" onclick="submitSeasonal('${d.id}')">Submit completion</button>` : `<span class="pill ${c.status==='approved'?'ok':c.status==='rejected'?'rej':'pending'}">${c.status}</span>`;
-    return `<div class="card"><p style="font-weight:700">${esc(s.name)}</p><div style="margin:4px 0">${diffPill(s.difficulty||'Medium')}</div><p class="muted" style="font-size:.8rem">${esc(s.description||'')}</p><p class="muted" style="font-size:.72rem;margin:4px 0">Ends ${new Date(s.endDate).toLocaleDateString()}</p><div class="row" style="margin:6px 0"><span class="pill xp">+${s.xpReward} XP</span><span class="pill rp">+${s.rpReward} RP</span></div>${btn}</div>`;
-  }).join('')||'<p class="muted">No active seasonal challenges right now.</p>'}</div>`;
-}
-async function submitSeasonal(seasonalId){
-  await run(async()=>{ await api('POST','/api/seasonal/'+seasonalId+'/submit'); toast('Submitted for staff verification'); renderSeasonalMember(); }, ()=>renderSeasonalMember());
-}
-
 // ---- LEADERBOARD ----
 // ---- REFERRAL ----
 async function renderReferral(){
@@ -734,43 +710,12 @@ async function renderLoyalty(){
   <p class="muted" style="margin-top:10px">Total stamps earned: ${stamps}</p>`;
 }
 
-// ---- STAFF: SEASONAL CRUD ----
-async function renderSeasonalStaff(){
-  const snap = await db.collection('seasonal').get();
-  const now=Date.now();
-  document.getElementById('v-sseasonal').innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Seasonal Challenges</h2><button class="btn primary small" onclick="seasonalForm()">+ New challenge</button></div>
-  <div class="grid g3">${snap.docs.map(d=>{const s=d.data(); const active=s.startDate<=now&&now<=s.endDate;return `<div class="card"><p style="font-weight:700">${esc(s.name)}</p><p class="muted" style="font-size:.75rem">${new Date(s.startDate).toLocaleDateString()} → ${new Date(s.endDate).toLocaleDateString()}</p>${diffPill(s.difficulty||'Medium')} <span class="pill ${active?'ok':'rej'}">${active?'Active':'Inactive'}</span> <button class="btn small" style="margin-left:8px" onclick="deleteSeasonal('${d.id}')">Delete</button></div>`;}).join('')||'<p class="muted">None yet.</p>'}</div>`;
-}
-function seasonalForm(){
-  openModal(`<h3 style="margin-bottom:12px">New Seasonal Challenge</h3><div class="field"><label>Name</label><input id="sf-name"></div><div class="field"><label>Description</label><input id="sf-desc"></div>
-  <div class="field"><label>Difficulty</label><select id="sf-diff" onchange="seasonalPayPreview()">${Object.keys(SEASONAL_DIFFS).map(d=>`<option ${d==='Medium'?'selected':''}>${d}</option>`).join('')}</select><p class="muted" id="sf-pay" style="font-size:.8rem;margin-top:4px"></p></div>
-  <div class="field"><label>Start date</label><input id="sf-start" type="date"></div><div class="field"><label>End date</label><input id="sf-end" type="date"></div>
-  <button class="btn primary" style="width:100%" onclick="saveSeasonal()">Create</button>`);
-  seasonalPayPreview();
-}
-function seasonalPayPreview(){ const r=SEASONAL_DIFFS[document.getElementById('sf-diff').value]; document.getElementById('sf-pay').textContent='Pays '+r.xp+' XP and '+r.rp+' RP when staff approve it.'; }
-async function saveSeasonal(){
-  const name=document.getElementById('sf-name').value.trim(); if(!name){toast('Name required');return;}
-  const start=document.getElementById('sf-start').value, end=document.getElementById('sf-end').value;
-  if(!start||!end){toast('Pick a start and end date');return;}
-  await run(async()=>{
-    await api('POST','/api/seasonal',{name,description:document.getElementById('sf-desc').value.trim(),difficulty:document.getElementById('sf-diff').value,start,end});
-    closeModal(); toast('Seasonal challenge created'); renderSeasonalStaff();
-  });
-}
 async function referralDecision(id,decision){
   await run(async()=>{
     await api('POST','/api/referrals/'+id+'/decision',{decision});
     toast(decision==='approved'?'Referral approved: +100 RP paid':'Referral rejected'); renderVerify();
   }, ()=>renderVerify());
 }
-async function verifySeasonalDecision(id,decision){
-  await run(async()=>{
-    await api('POST','/api/seasonal-completions/'+id+'/decision',{decision});
-    toast(decision==='approved'?'Approved':'Rejected'); renderVerify();
-  }, ()=>renderVerify());
-}
-
 // ---- STAFF: AUDIT LOG + MANUAL ADJUSTMENTS ----
 function adjustForm(userId,name){
   openModal(`<h3 style="margin-bottom:12px">Adjust balance — ${esc(name)}</h3>
@@ -869,19 +814,21 @@ const GOALS=['Build strength','Lose weight','Improve cardio','Get more flexible'
 const CATS=['Cardio','Strength','Upper Body','Lower Body','Glutes','Core','Full Body','Flexibility'];
 // Workout type + difficulty. Points come from the difficulty (the server enforces the same table).
 const LOCS={home:'At home',gym:'At the gym'};
-const DIFFS={Easy:{xp:10,rp:10},Medium:{xp:25,rp:25},Hard:{xp:50,rp:50}};
-const SEASONAL_DIFFS={Easy:{xp:15,rp:15},Medium:{xp:25,rp:25},Hard:{xp:40,rp:40}};
+const DIFFS={Easy:{xp:5,rp:5},Medium:{xp:10,rp:10},Hard:{xp:15,rp:15}};
+const DAILY_RP_CAP=30;
+const payFor=(d,l)=>({xp:(DIFFS[d]||DIFFS.Easy).xp,rp:l==='home'?0:(DIFFS[d]||DIFFS.Easy).rp});
 const DIFF_CLS={Easy:'ok',Medium:'pending',Hard:'rej'};
 const locPill=l=>`<span class="pill loc ${l==='home'?'home':'gym'}">${LOCS[l]||LOCS.gym}</span>`;
 const diffPill=d=>`<span class="pill ${DIFF_CLS[d]||'ok'}">${esc(d||'Easy')}</span>`;
 function questCard(q,extra){
   return `<div class="card quest"><p style="font-weight:700">${esc(q.title)}</p>
   <div class="row" style="margin:6px 0;gap:6px">${locPill(q.location)}${diffPill(q.difficulty)}<span class="pill">${esc(q.category)}</span></div>
-  <div class="row" style="margin:8px 0"><span class="pill xp">+${q.xpReward} XP</span><span class="pill rp">+${q.rpReward} RP</span></div>${extra||''}</div>`;
+  <div class="row" style="margin:8px 0"><span class="pill xp">+${q.xpReward} XP</span>${q.rpReward>0?`<span class="pill rp">+${q.rpReward} RP</span>`:`<span class="pill" title="At-home workouts earn XP only">XP only</span>`}</div>${extra||''}</div>`;
 }
 function pointsGuide(){
-  return `<div class="card" style="margin-bottom:14px"><p style="font-weight:700;margin-bottom:6px">Points by difficulty</p><div class="row" style="gap:10px">${Object.entries(DIFFS).map(([d,r])=>`<span>${diffPill(d)} <span class="pill xp">${r.xp} XP</span> <span class="pill rp">${r.rp} RP</span></span>`).join('')}</div>
-  <p class="muted" style="font-size:.78rem;margin-top:6px">Harder quests pay more. Staff verify each one, and up to 3 quests a day earn points.</p></div>`;
+  return `<div class="card" style="margin-bottom:14px"><p style="font-weight:700;margin-bottom:6px">Points by difficulty</p>
+  <div class="row" style="gap:10px">${Object.entries(DIFFS).map(([d,r])=>`<span>${diffPill(d)} <span class="pill xp">${r.xp} XP</span> <span class="pill rp">${r.rp} RP</span></span>`).join('')}</div>
+  <p class="muted" style="font-size:.78rem;margin-top:6px">Gym workouts earn XP and Reward Points (RP). At-home workouts earn XP only. You can earn up to ${DAILY_RP_CAP} RP a day from quests; after that you still earn XP. Staff verify every quest.</p></div>`;
 }
 function lbName(u,id){ if(me&&me.role==='staff') return u.name; if(u.hideOnBoard&&id!==me.id) return 'Hidden hero'; return u.nickname||u.name; }
 async function profileData(userId,u){
@@ -1096,9 +1043,6 @@ async function run(fn,onError){
 }
 function applySession(r){ me=r.user; if(r.tz) APP_TZ=r.tz; }
 function saveToken(t){ token=t; try{ localStorage.setItem('fq_token',t); }catch(e){} }
-async function deleteSeasonal(id){
-  await run(async()=>{ await db.doc('seasonal/'+id).delete(); toast('Challenge deleted'); renderSeasonalStaff(); });
-}
 async function renewMember(userId,name){
   await run(async()=>{
     await api('POST','/api/members/'+userId+'/renew');

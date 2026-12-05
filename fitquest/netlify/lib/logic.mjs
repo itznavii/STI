@@ -14,21 +14,20 @@ export const GOALS = ['Build strength', 'Lose weight', 'Improve cardio', 'Get mo
 export const CATS = ['Cardio', 'Strength', 'Upper Body', 'Lower Body', 'Glutes', 'Core', 'Full Body', 'Flexibility'];
 // Where the workout is done. Every quest is either one or the other.
 export const LOCATIONS = ['home', 'gym'];
-// Points a quest pays depends on its difficulty (no more flat 10 XP per quest).
+// Points depend on the quest's difficulty. Per the FitQuest spec: only verified GYM workouts pay
+// redeemable Reward Points (RP); at-home workouts pay XP only.
 export const DIFFICULTY = {
-  Easy: { xp: 10, rp: 10 },
-  Medium: { xp: 25, rp: 25 },
-  Hard: { xp: 50, rp: 50 },
+  Easy: { xp: 5, rp: 5 },
+  Medium: { xp: 10, rp: 10 },
+  Hard: { xp: 15, rp: 15 },
 };
-// Seasonal challenges are one-off events, so they have their own (higher) scale. Medium = the old flat 25.
-export const SEASONAL_DIFFICULTY = {
-  Easy: { xp: 15, rp: 15 },
-  Medium: { xp: 25, rp: 25 },
-  Hard: { xp: 40, rp: 40 },
-};
-export const rewardFor = (difficulty, table = DIFFICULTY) => table[difficulty] || table.Easy;
+export function questPay(difficulty, location) {
+  const r = DIFFICULTY[difficulty] || DIFFICULTY.Easy;
+  return { xp: r.xp, rp: location === 'home' ? 0 : r.rp };
+}
+// RP a member can earn per day from regular workout quests. After that, quests still give XP.
+export const DAILY_RP_CAP = 30;
 const AVATARS = ['av1', 'av2', 'av3'];
-const DAILY_QUEST_CAP = 3;
 const REFERRAL_RP = 100;
 
 export const ACH = [
@@ -159,17 +158,13 @@ export async function seed(c) {
     for (const [title, category, difficulty, location] of [
       ['Cardio Blast', 'Cardio', 'Easy', 'gym'], ['Leg Day Finisher', 'Lower Body', 'Medium', 'gym'],
       ['Upper Body Pump', 'Upper Body', 'Medium', 'gym'], ['Core Circuit', 'Strength', 'Easy', 'gym'],
-    ]) {
-      const r = rewardFor(difficulty);
-      await putDoc(c, 'quests', newId(), { title, category, difficulty, location, xpReward: r.xp, rpReward: r.rp, active: true, repeatable: true, createdAt: Date.now() });
-    }
-    for (const [title, category, difficulty, location] of [
+      ['Treadmill Warm-Up', 'Cardio', 'Easy', 'gym'], ['Cable Core Twists', 'Core', 'Easy', 'gym'],
+      ['Heavy Compound Lifts', 'Strength', 'Hard', 'gym'], ['Hip Thrust Burnout', 'Glutes', 'Medium', 'gym'],
       ['Bodyweight Basics', 'Full Body', 'Easy', 'home'], ['Stairs & Jumping Jacks', 'Cardio', 'Easy', 'home'],
       ['Push-Up Ladder', 'Upper Body', 'Medium', 'home'], ['Squat & Lunge Circuit', 'Lower Body', 'Medium', 'home'],
-      ['Plank Hold Challenge', 'Core', 'Hard', 'home'], ['Heavy Compound Lifts', 'Strength', 'Hard', 'gym'],
-      ['Hip Thrust Burnout', 'Glutes', 'Medium', 'gym'], ['Morning Stretch Flow', 'Flexibility', 'Easy', 'home'],
+      ['Plank Hold Challenge', 'Core', 'Hard', 'home'], ['Morning Stretch Flow', 'Flexibility', 'Easy', 'home'],
     ]) {
-      const r = rewardFor(difficulty);
+      const r = questPay(difficulty, location);
       await putDoc(c, 'quests', newId(), { title, category, difficulty, location, xpReward: r.xp, rpReward: r.rp, active: true, repeatable: true, createdAt: Date.now() });
     }
     for (const [name, cost] of [['Portable Mini Towel', 1200], ['Shake Bottle', 1800], ['Resistance Band', 3300], ['FitQuest Cap', 3400], ['FitQuest Shirt', 3600], ['10% Membership Discount', 3000], ['20% Membership Discount', 6000]]) {
@@ -177,18 +172,16 @@ export async function seed(c) {
     }
     await putDoc(c, 'meta', 'seeded', { at: Date.now() });
   }
-  // One-time upgrade for sites created before workout types and difficulty points existed:
-  // old quests become gym quests and are re-priced by difficulty. Seasonal challenges keep their points.
-  if (!(await getDoc(c, 'meta', 'quest_types_v1'))) {
+  // One-time upgrade: every quest gets a workout type (old ones become gym quests) and is re-priced
+  // by the current difficulty table. Home quests pay XP only.
+  if (!(await getDoc(c, 'meta', 'quest_types_v2'))) {
     for (const { id, data: q } of await find(c, 'quests')) {
       const difficulty = DIFFICULTY[q.difficulty] ? q.difficulty : 'Easy';
-      const r = rewardFor(difficulty);
-      await patchDoc(c, 'quests', id, { difficulty, location: LOCATIONS.includes(q.location) ? q.location : 'gym', xpReward: r.xp, rpReward: r.rp });
+      const location = LOCATIONS.includes(q.location) ? q.location : 'gym';
+      const r = questPay(difficulty, location);
+      await patchDoc(c, 'quests', id, { difficulty, location, xpReward: r.xp, rpReward: r.rp });
     }
-    for (const { id, data: s } of await find(c, 'seasonal')) {
-      if (!SEASONAL_DIFFICULTY[s.difficulty]) await patchDoc(c, 'seasonal', id, { difficulty: 'Medium' });
-    }
-    await putDoc(c, 'meta', 'quest_types_v1', { at: Date.now() });
+    await putDoc(c, 'meta', 'quest_types_v2', { at: Date.now() });
   }
 }
 
@@ -203,21 +196,27 @@ function questFields(b, partial) {
   if (!partial || 'location' in b) { if (!LOCATIONS.includes(b.location)) throw bad('Pick At home or At the gym'); out.location = b.location; }
   if ('repeatable' in b) out.repeatable = b.repeatable === true; else if (!partial) out.repeatable = true;
   if ('active' in b) out.active = b.active === true;
-  if (out.difficulty) { const r = rewardFor(out.difficulty); out.xpReward = r.xp; out.rpReward = r.rp; }
   return out;
 }
 export async function createQuest(c, staff, b) {
   requireRole(staff, 'staff');
   const f = questFields(b, false);
   const id = newId();
-  await putDoc(c, 'quests', id, { active: true, ...f, createdAt: Date.now() });
+  const pay = questPay(f.difficulty, f.location);
+  await putDoc(c, 'quests', id, { active: true, ...f, xpReward: pay.xp, rpReward: pay.rp, createdAt: Date.now() });
   return { ok: true, id };
 }
 export async function updateQuest(c, staff, id, b) {
   requireRole(staff, 'staff');
   const f = questFields(b, true);
   if (!Object.keys(f).length) throw bad('Nothing to update');
-  if (!(await patchDoc(c, 'quests', id, f))) throw notFound('Quest not found');
+  const old = await getDoc(c, 'quests', id);
+  if (!old) throw notFound('Quest not found');
+  if ('difficulty' in f || 'location' in f) {
+    const pay = questPay(f.difficulty || old.difficulty, f.location || old.location || 'gym');
+    f.xpReward = pay.xp; f.rpReward = pay.rp;
+  }
+  await patchDoc(c, 'quests', id, f);
   return { ok: true };
 }
 
@@ -297,16 +296,6 @@ export async function submitQuest(c, user, questId) {
     userId: user.id, questId, status: 'pending', submittedAt: Date.now(),
     title: quest.title, category: quest.category || '', difficulty: quest.difficulty || '', location: quest.location || 'gym',
   });
-  return { ok: true };
-}
-
-export async function submitSeasonal(c, user, seasonalId) {
-  requireRole(user, 'member');
-  const s = await getDoc(c, 'seasonal', seasonalId);
-  const now = Date.now();
-  if (!s || !(s.startDate <= now && now <= s.endDate)) throw notFound('That challenge is not active');
-  if (await countDocs(c, 'seasonal_completions', [['userId', '==', user.id], ['seasonalId', '==', seasonalId]])) throw conflict('You already submitted this challenge');
-  await putDoc(c, 'seasonal_completions', newId(), { userId: user.id, seasonalId, status: 'pending', submittedAt: now });
   return { ok: true };
 }
 
@@ -396,15 +385,21 @@ export async function decideCompletion(c, staff, compId, decision) {
   const quest = await getDoc(c, 'quests', comp.questId);
   if (!quest) throw conflict('That quest was deleted — reject this submission instead.');
   const now = Date.now();
-  const doneToday = await countDocs(c, 'xp_tx', [['userId', '==', comp.userId], ['source', '==', 'quest'], ['createdAt', '>=', dayStart(now)]]);
-  const capped = doneToday >= DAILY_QUEST_CAP;
-  const xpAward = capped ? 0 : quest.xpReward, rpAward = capped ? 0 : quest.rpReward;
+  // XP always counts. RP from workout quests stops at DAILY_RP_CAP per day (home quests pay no RP).
+  const usedRes = await c.query(
+    `SELECT COALESCE(SUM((data->>'amount')::numeric),0)::int AS n FROM docs
+     WHERE coll='rp_tx' AND data->>'userId' = $1 AND data->>'source' = 'quest' AND (data->>'createdAt')::numeric >= $2`,
+    [comp.userId, dayStart(now)]);
+  const rpLeft = Math.max(0, DAILY_RP_CAP - (usedRes.rows[0].n || 0));
+  const xpAward = quest.xpReward || 0, rpAward = Math.min(quest.rpReward || 0, rpLeft);
+  const capped = (quest.rpReward || 0) > 0 && rpAward < quest.rpReward;
   await patchDoc(c, 'completions', compId, { status: 'approved', reviewedAt: now, xpAwarded: xpAward, rpAwarded: rpAward, difficulty: comp.difficulty || quest.difficulty || '', category: comp.category || quest.category || '', location: comp.location || quest.location || 'gym' });
-  if (xpAward > 0) { await addXP(c, comp.userId, xpAward, 'quest', compId); await addRP(c, comp.userId, rpAward, 'quest', compId); }
+  if (xpAward > 0) await addXP(c, comp.userId, xpAward, 'quest', compId);
+  if (rpAward > 0) await addRP(c, comp.userId, rpAward, 'quest', compId);
   await bumpStreak(c, comp.userId);
-  await notify(c, comp.userId, capped
-    ? "Quest approved, but today's XP/RP cap (" + DAILY_QUEST_CAP + ') was reached — no reward this time.'
-    : `Quest approved! +${xpAward} XP, +${rpAward} RP.`);
+  await notify(c, comp.userId, 'Quest approved! +' + xpAward + ' XP' + (rpAward ? ', +' + rpAward + ' RP' : '') + '.'
+    + (capped ? ' Daily RP limit (' + DAILY_RP_CAP + ') reached, so you got ' + (rpAward ? 'only part of the RP' : 'no RP') + ' this time.' : '')
+    + (!(quest.rpReward || 0) ? ' At-home workouts earn XP only.' : ''));
   await evaluateAchievements(c, comp.userId);
 
   // team-up progress
@@ -420,27 +415,6 @@ export async function decideCompletion(c, staff, compId, decision) {
       }
     } else await patchDoc(c, 'team_ups', id, { progress });
   }
-  return { ok: true };
-}
-
-export async function decideSeasonal(c, staff, id, decision) {
-  requireRole(staff, 'staff');
-  if (!['approved', 'rejected'].includes(decision)) throw bad('Bad decision');
-  const comp = await getDoc(c, 'seasonal_completions', id);
-  if (!comp) throw notFound('Submission not found');
-  if (comp.status !== 'pending') throw conflict('Already reviewed');
-  if (decision === 'rejected') {
-    await patchDoc(c, 'seasonal_completions', id, { status: 'rejected', reviewedAt: Date.now() });
-    await notify(c, comp.userId, 'Seasonal challenge submission rejected.');
-    return { ok: true };
-  }
-  const s = await getDoc(c, 'seasonal', comp.seasonalId);
-  if (!s) throw conflict('That challenge was deleted — reject this submission instead.');
-  await addXP(c, comp.userId, s.xpReward, 'seasonal', id);
-  await addRP(c, comp.userId, s.rpReward, 'seasonal', id);
-  await patchDoc(c, 'seasonal_completions', id, { status: 'approved', reviewedAt: Date.now() });
-  await notify(c, comp.userId, 'Seasonal challenge approved! +' + s.xpReward + ' XP, +' + s.rpReward + ' RP.');
-  await evaluateAchievements(c, comp.userId);
   return { ok: true };
 }
 
@@ -567,23 +541,6 @@ export async function renewMember(c, staff, memberId) {
     await notify(c, memberId, 'Loyalty milestone! 12 stamps reached — +500 RP bonus.');
   } else await notify(c, memberId, 'Membership renewed until ' + dateIso(membershipExpiry) + ' · loyalty stamp ' + (stamps % 12) + '/12.');
   await evaluateAchievements(c, memberId);
-  return { ok: true };
-}
-
-export async function createSeasonal(c, staff, b) {
-  requireRole(staff, 'staff');
-  const name = str(b.name, 60), description = str(b.description, 200);
-  const difficulty = b.difficulty === undefined || b.difficulty === '' ? 'Medium' : b.difficulty;
-  if (!SEASONAL_DIFFICULTY[difficulty]) throw bad('Pick a difficulty (Easy, Medium or Hard)');
-  const D = /^(\d{4})-(\d{2})-(\d{2})$/;
-  const s = D.exec(b.start || ''), e = D.exec(b.end || '');
-  if (!name) throw bad('Name required');
-  if (!s || !e) throw bad('Pick a start and end date');
-  const startDate = localMidnight(+s[1], +s[2], +s[3]);
-  const endDate = localMidnight(+e[1], +e[2], +e[3]) + 86400000 - 1; // the whole end day counts
-  if (endDate < startDate) throw bad('End date must be on or after the start date');
-  const pay = rewardFor(difficulty, SEASONAL_DIFFICULTY);
-  await putDoc(c, 'seasonal', newId(), { name, description, difficulty, startDate, endDate, xpReward: pay.xp, rpReward: pay.rp, createdAt: Date.now() });
   return { ok: true };
 }
 

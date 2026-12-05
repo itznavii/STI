@@ -88,12 +88,12 @@ ok(r.status === 403, 'even staff cannot read meta (session secret)');
 r = await call('GET', '/api/doc/meta/session_secret', { token: S });
 ok(r.status === 403, 'even staff cannot read the session secret doc');
 r = await call('GET', '/api/collection/quests', { token: A });
-const quests = r.json.docs; ok(quests.length === 12, 'seeded quests visible (4 gym + starter set of home and gym)', quests.length);
-ok(quests.every((d) => ['home', 'gym'].includes(d.data.location) && d.data.xpReward === { Easy: 10, Medium: 25, Hard: 50 }[d.data.difficulty] && d.data.rpReward === d.data.xpReward), 'every seeded quest has a workout type and difficulty-based points');
+const quests = r.json.docs; ok(quests.length === 14, 'seeded quests visible (8 gym + 6 home)', quests.length);
+ok(quests.every((d) => ['home', 'gym'].includes(d.data.location) && d.data.xpReward === { Easy: 5, Medium: 10, Hard: 15 }[d.data.difficulty] && d.data.rpReward === (d.data.location === 'home' ? 0 : d.data.xpReward)), 'every seeded quest: XP by difficulty (5/10/15), RP only for gym quests');
 ok(quests.some((d) => d.data.location === 'home') && quests.some((d) => d.data.location === 'gym'), 'both home and gym quests exist');
-// The older tests below rely on 10-XP quests, so they use four Easy ones.
-const qIds = quests.filter((d) => d.data.difficulty === 'Easy').sort((a, b) => a.data.title.localeCompare(b.data.title)).slice(0, 4).map((d) => d.id);
-ok(qIds.length === 4, 'four easy quests available for the point tests');
+// The older tests below need quests that pay 5 XP and 5 RP, so they use four Easy gym ones.
+const qIds = quests.filter((d) => d.data.difficulty === 'Easy' && d.data.location === 'gym').sort((a, b) => a.data.title.localeCompare(b.data.title)).slice(0, 4).map((d) => d.id);
+ok(qIds.length === 4, 'four easy gym quests available for the point tests');
 
 // ---------- write access rules ----------
 r = await call('PUT', '/api/doc/quests/zzz', { token: A, body: { title: 'x', xpReward: 1e6 } });
@@ -106,7 +106,7 @@ r = await call('POST', '/api/quests', { token: S, body: { title: 'Plank', catego
 ok(r.status === 200 && r.json.id, 'staff creates quest', r);
 const okQuest = r.json.id;
 r = await call('GET', '/api/doc/quests/' + okQuest, { token: A });
-ok(r.json.data.xpReward === 10 && r.json.data.rpReward === 10 && r.json.data.location === 'home' && r.json.data.repeatable === true && r.json.data.active === true, 'points come from the difficulty, not from what the client sends', r.json);
+ok(r.json.data.xpReward === 5 && r.json.data.rpReward === 0 && r.json.data.location === 'home' && r.json.data.repeatable === true && r.json.data.active === true, 'points come from the difficulty, not from what the client sends', r.json);
 r = await call('POST', '/api/quests', { token: S, body: { title: 'x', category: 'Core', difficulty: 'Impossible', location: 'home' } });
 ok(r.status === 400, 'unknown difficulty rejected', r);
 r = await call('POST', '/api/quests', { token: S, body: { title: 'x', category: 'Underwater', difficulty: 'Easy', location: 'home' } });
@@ -124,10 +124,13 @@ ok(r.status === 403, 'generic PATCH cannot change quest points either', r);
 r = await call('PATCH', '/api/quests/' + okQuest, { token: S, body: { difficulty: 'Hard', xpReward: 1 } });
 ok(r.status === 200, 'staff edits a quest', r);
 r = await call('GET', '/api/doc/quests/' + okQuest, { token: A });
-ok(r.json.data.difficulty === 'Hard' && r.json.data.xpReward === 50 && r.json.data.rpReward === 50, 'changing difficulty re-prices the quest', r.json);
+ok(r.json.data.difficulty === 'Hard' && r.json.data.xpReward === 15 && r.json.data.rpReward === 0, 'changing difficulty re-prices the quest (home quest still pays no RP)', r.json);
+r = await call('PATCH', '/api/quests/' + okQuest, { token: S, body: { location: 'gym' } });
+r = await call('GET', '/api/doc/quests/' + okQuest, { token: A });
+ok(r.json.data.location === 'gym' && r.json.data.xpReward === 15 && r.json.data.rpReward === 15, 'moving a quest to the gym gives it RP', r.json);
 r = await call('PATCH', '/api/quests/' + okQuest, { token: S, body: { active: false } });
 r = await call('GET', '/api/doc/quests/' + okQuest, { token: A });
-ok(r.json.data.active === false && r.json.data.xpReward === 50, 'toggling active keeps the points', r.json);
+ok(r.json.data.active === false && r.json.data.xpReward === 15 && r.json.data.rpReward === 15, 'toggling active keeps the points', r.json);
 r = await call('PATCH', '/api/quests/' + okQuest, { token: A, body: { active: true } });
 ok(r.status === 403, 'member cannot edit quests', r);
 r = await call('PATCH', '/api/quests/doesnotexist', { token: S, body: { active: true } });
@@ -177,7 +180,7 @@ ok(r.status === 200, 'staff approves', r);
 r = await call('POST', '/api/completions/' + comps[0].id + '/decision', { token: S, body: { decision: 'approved' } });
 ok(r.status === 409, 'cannot approve twice', r);
 r = await call('GET', '/api/auth/me', { token: A });
-ok(r.json.user.xp === 20 && r.json.user.rp === 15, 'quest awarded 10/10', r.json.user);
+ok(r.json.user.xp === 15 && r.json.user.rp === 10, 'easy gym quest awarded 5 XP / 5 RP on top of the check-in', r.json.user);
 // ---------- referrals: staff approve, nothing is paid automatically ----------
 r = await call('GET', '/api/collection/referrals', { token: A });
 ok(r.json.docs.length === 1 && r.json.docs[0].data.status === 'pending' && r.json.docs[0].data.referredName === 'Ben', 'referrer sees the friend by first name, pending', r.json.docs);
@@ -189,7 +192,7 @@ r = await call('POST', '/api/quests/' + qIds[1] + '/submit', { token: B });
 comps = (await call('GET', '/api/collection/completions?query=' + encodeURIComponent(JSON.stringify({ wheres: [['status', '==', 'pending']] })), { token: S })).json.docs;
 await call('POST', '/api/completions/' + comps[0].id + '/decision', { token: S, body: { decision: 'approved' } });
 r = await call('GET', '/api/auth/me', { token: A });
-ok(r.json.user.rp === 15, 'quest approval alone does not pay the referral', r.json.user.rp);
+ok(r.json.user.rp === 10, 'quest approval alone does not pay the referral', r.json.user.rp);
 const refDoc = (await call('GET', '/api/collection/referrals?query=' + encodeURIComponent(JSON.stringify({ wheres: [['status', '==', 'pending']] })), { token: S })).json.docs;
 ok(refDoc.length === 1, 'staff see the pending referral');
 r = await call('POST', '/api/referrals/' + refDoc[0].id + '/decision', { token: A, body: { decision: 'approved' } });
@@ -201,7 +204,7 @@ ok(r.status === 400, 'bad decision rejected');
 r = await call('POST', '/api/referrals/' + refDoc[0].id + '/decision', { token: S, body: { decision: 'approved' } });
 ok(r.status === 200, 'staff approve referral', r);
 r = await call('GET', '/api/auth/me', { token: A });
-ok(r.json.user.rp === 115, 'referrer gets +100 RP on approval', r.json.user.rp);
+ok(r.json.user.rp === 110, 'referrer gets +100 RP on approval', r.json.user.rp);
 r = await call('POST', '/api/referrals/' + refDoc[0].id + '/decision', { token: S, body: { decision: 'approved' } });
 ok(r.status === 409, 'cannot be paid twice', r);
 r = await call('GET', '/api/collection/notifications', { token: A });
@@ -214,18 +217,30 @@ const cId = r.json.user.id;
 const pend = (await call('GET', '/api/collection/referrals?query=' + encodeURIComponent(JSON.stringify({ wheres: [['status', '==', 'pending']] })), { token: S })).json.docs;
 ok(pend.length === 1 && pend[0].data.referredId === cId, 'second referral queued');
 r = await call('POST', '/api/referrals/' + pend[0].id + '/decision', { token: S, body: { decision: 'rejected' } });
-ok(r.status === 200 && (await call('GET', '/api/auth/me', { token: A })).json.user.rp === 115, 'rejected referral pays nothing');
+ok(r.status === 200 && (await call('GET', '/api/auth/me', { token: A })).json.user.rp === 110, 'rejected referral pays nothing');
 r = await call('POST', '/api/auth/register', { body: { name: 'Self', email: 'self@x.com', password: 'secret1', refCode: '' } });
 ok(r.status === 200 && (await call('GET', '/api/collection/referrals', { token: r.json.token })).json.docs.length === 0, 'no code = no referral record');
-// daily cap: ana already has 1 quest award today; approve 3 more -> 3rd+ is capped (cap = 3/day)
+// daily RP cap (30): ana has 5 quest RP today. Four easy gym quests add 20 -> 25, still under the cap.
 for (const q of qIds) await call('POST', '/api/quests/' + q + '/submit', { token: A });
 comps = (await call('GET', '/api/collection/completions?query=' + encodeURIComponent(JSON.stringify({ wheres: [['status', '==', 'pending']], orderByField: 'submittedAt' })), { token: S })).json.docs;
 ok(comps.length === 4, 'four pending', comps.length);
 for (const c of comps) await call('POST', '/api/completions/' + c.id + '/decision', { token: S, body: { decision: 'approved' } });
 r = await call('GET', '/api/auth/me', { token: A });
-ok(r.json.user.xp === 40, 'daily cap stops XP after 3 awards (20 + 2x10)', r.json.user);
-r = await call('GET', '/api/collection/completions?query=' + encodeURIComponent(JSON.stringify({ wheres: [['xpAwarded', '==', 0]] })), { token: A });
-ok(r.json.docs.length === 2, 'two capped approvals recorded', r.json.docs.length);
+ok(r.json.user.xp === 35 && r.json.user.rp === 130, 'under the cap: 5 XP + 5 RP each (25 quest RP today)', r.json.user);
+{
+  const h1 = (await call('POST', '/api/quests', { token: S, body: { title: 'Cap H1', category: 'Strength', difficulty: 'Hard', location: 'gym' } })).json.id;
+  const h2 = (await call('POST', '/api/quests', { token: S, body: { title: 'Cap H2', category: 'Strength', difficulty: 'Hard', location: 'gym' } })).json.id;
+  for (const q of [h1, h2]) {
+    await call('POST', '/api/quests/' + q + '/submit', { token: A });
+    const p = (await call('GET', '/api/collection/completions?query=' + encodeURIComponent(JSON.stringify({ wheres: [['status', '==', 'pending'], ['userId', '==', aId]] })), { token: S })).json.docs;
+    await call('POST', '/api/completions/' + p[0].id + '/decision', { token: S, body: { decision: 'approved' } });
+  }
+  r = await call('GET', '/api/auth/me', { token: A });
+  ok(r.json.user.xp === 65 && r.json.user.rp === 135, 'RP stops at 30/day (only 5 of the first hard quest, none of the second) but XP keeps coming', r.json.user);
+  r = await call('GET', '/api/collection/completions?query=' + encodeURIComponent(JSON.stringify({ wheres: [['rpAwarded', '==', 0]] })), { token: A });
+  ok(r.json.docs.length === 1 && r.json.docs[0].data.xpAwarded === 15, 'capped approval still records its XP', r.json.docs.map((d) => d.data));
+  await call('DELETE', '/api/doc/quests/' + h1, { token: S }); await call('DELETE', '/api/doc/quests/' + h2, { token: S });
+}
 
 // ---------- deleted quest must not break verification ----------
 const tmpQuest = (await call('POST', '/api/quests', { token: S, body: { title: 'Temp', category: 'Cardio', difficulty: 'Easy', location: 'gym' } })).json.id;
@@ -350,27 +365,6 @@ ok(teams[0].data.goalTarget === 1, 'goal clamped to >= 1');
 r = await call('POST', '/api/teams/' + teams[0].id + '/leave', { token: A });
 teams = (await call('GET', '/api/collection/team_ups?query=' + encodeURIComponent(JSON.stringify({ wheres: [['status', '==', 'active']] })), { token: A })).json.docs;
 ok(teams.length === 0, 'team disbands when the last member leaves');
-
-// ---------- seasonal ----------
-const today = dateIso(Date.now());
-r = await call('POST', '/api/seasonal', { token: S, body: { name: 'Bad', start: '', end: '' } });
-ok(r.status === 400, 'seasonal needs dates (no more NaN)', r);
-r = await call('POST', '/api/seasonal', { token: S, body: { name: 'Bad', start: '2026-10-10', end: '2026-10-01' } });
-ok(r.status === 400, 'end before start rejected');
-r = await call('POST', '/api/seasonal', { token: A, body: { name: 'Sneaky', start: today, end: today } });
-ok(r.status === 403, 'member cannot create seasonal');
-r = await call('POST', '/api/seasonal', { token: S, body: { name: 'Today Only', description: 'd', start: today, end: today } });
-ok(r.status === 200, 'create seasonal that ends today', r);
-let seas = (await call('GET', '/api/collection/seasonal', { token: A })).json.docs;
-ok(seas.length === 1 && seas[0].data.startDate <= Date.now() && Date.now() <= seas[0].data.endDate, 'end day is included (active all day)');
-r = await call('POST', '/api/seasonal/' + seas[0].id + '/submit', { token: A });
-ok(r.status === 200, 'submit seasonal');
-r = await call('POST', '/api/seasonal/' + seas[0].id + '/submit', { token: A });
-ok(r.status === 409, 'no double submit');
-let sc = (await call('GET', '/api/collection/seasonal_completions', { token: S })).json.docs;
-const xpS = (await call('GET', '/api/auth/me', { token: A })).json.user.xp;
-r = await call('POST', '/api/seasonal-completions/' + sc[0].id + '/decision', { token: S, body: { decision: 'approved' } });
-ok(r.status === 200 && (await call('GET', '/api/auth/me', { token: A })).json.user.xp === xpS + 25, 'seasonal approved +25 XP', r);
 
 // ---------- renewals / loyalty ----------
 const exp0 = (await call('GET', '/api/auth/me', { token: B })).json.user.membershipExpiry;
@@ -527,18 +521,23 @@ r = await call('POST', '/api/auth/login', { body: { email: 'ana@x.com', password
 ok(r.status === 200, 'normal login unaffected by someone else being throttled');
 
 // ---------- nothing sensitive in any member-visible payload ----------
-for (const path of ['/api/collection/quests', '/api/collection/rewards', '/api/collection/team_ups', '/api/collection/seasonal']) {
+for (const path of ['/api/collection/quests', '/api/collection/rewards', '/api/collection/team_ups']) {
   const t = JSON.stringify((await call('GET', path, { token: A })).json);
   ok(!/passwordHash|scrypt\$|session_secret/.test(t), 'no secrets in ' + path);
 }
 
-// ---------- workout types, difficulty points, seasonal difficulty, home/gym boards ----------
+// ---------- workout types, difficulty points, home/gym boards ----------
 {
+  r = await call('POST', '/api/seasonal', { token: S, body: { name: 'Gone', start: '2026-12-01', end: '2026-12-02' } });
+  ok(r.status === 404, 'seasonal challenges are gone', r.status);
+  r = await call('GET', '/api/collection/seasonal', { token: S });
+  ok(r.status === 403, 'no seasonal collection for anyone', r.status);
+
   r = await call('POST', '/api/auth/register', { body: { name: 'Dee Tan', email: 'dee@x.com', password: 'secret1' } });
   const D = r.json.token, dId = r.json.user.id;
   const mk = async (title, category, difficulty, location) => (await call('POST', '/api/quests', { token: S, body: { title, category, difficulty, location } })).json.id;
-  const hard = await mk('Dee Hard Home', 'Core', 'Hard', 'home');
-  const med = await mk('Dee Medium Gym', 'Strength', 'Medium', 'gym');
+  const hard = await mk('Dee Hard Gym', 'Core', 'Hard', 'gym');
+  const med = await mk('Dee Medium Home', 'Strength', 'Medium', 'home');
   const easy = await mk('Dee Easy Home', 'Flexibility', 'Easy', 'home');
   const pendingFor = async (uid) => (await call('GET', '/api/collection/completions?query=' + encodeURIComponent(JSON.stringify({ wheres: [['status', '==', 'pending'], ['userId', '==', uid]] })), { token: S })).json.docs;
   for (const q of [hard, med, easy]) {
@@ -549,30 +548,34 @@ for (const path of ['/api/collection/quests', '/api/collection/rewards', '/api/c
   ok(mixed.filter((c) => c.location === 'home').length === 2 && mixed.some((c) => c.category === 'Core' && c.difficulty === 'Hard'), 'submissions carry type, category and difficulty');
   for (const c of await pendingFor(dId)) await call('POST', '/api/completions/' + c.id + '/decision', { token: S, body: { decision: 'approved' } });
   r = await call('GET', '/api/auth/me', { token: D });
-  ok(r.json.user.xp === 85 && r.json.user.rp === 85, 'Hard 50 + Medium 25 + Easy 10 = 85 XP and 85 RP', r.json.user);
+  ok(r.json.user.xp === 30 && r.json.user.rp === 15, 'Hard gym 15/15 + Medium home 10 XP + Easy home 5 XP = 30 XP, only 15 RP', r.json.user);
   const done = (await call('GET', '/api/collection/completions', { token: D })).json.docs.map((d) => d.data);
-  ok(done.find((c) => c.difficulty === 'Hard').xpAwarded === 50 && done.find((c) => c.difficulty === 'Hard').rpAwarded === 50, 'approval records what each difficulty paid');
-  // a quest keeps paying what the member saw even if the quest is edited afterwards
+  ok(done.filter((c) => c.location === 'home').every((c) => c.rpAwarded === 0 && c.xpAwarded > 0), 'home quests record XP but no RP');
+  ok(done.find((c) => c.difficulty === 'Hard').xpAwarded === 15 && done.find((c) => c.difficulty === 'Hard').rpAwarded === 15, 'approval records what each difficulty paid');
+  r = await call('GET', '/api/collection/notifications', { token: D });
+  ok(r.json.docs.some((d) => /XP only/.test(d.data.msg)), 'member is told at-home workouts earn XP only');
+
+  // a submission keeps the difficulty it was made with; the quest pays its current points
   await call('POST', '/api/quests/' + hard + '/submit', { token: D });
   await call('PATCH', '/api/quests/' + hard, { token: S, body: { difficulty: 'Easy' } });
   const late = (await pendingFor(dId))[0];
   ok(late.data.difficulty === 'Hard', 'submission keeps the difficulty it was made with');
-  // (the quest itself is Easy now, so approval pays the quest's current points; Dee is also past her daily cap of 3)
   r = await call('POST', '/api/completions/' + late.id + '/decision', { token: S, body: { decision: 'approved' } });
-  ok(r.status === 200 && (await call('GET', '/api/auth/me', { token: D })).json.user.xp === 85, 'fourth quest of the day is capped (cap still applies)');
+  r = await call('GET', '/api/auth/me', { token: D });
+  ok(r.json.user.xp === 35 && r.json.user.rp === 20, 'the quest now pays its current Easy points (5 / 5)', r.json.user);
 
   const board = async (type, metric = 'xp') => (await call('GET', `/api/leaderboard?range=month&metric=${metric}&type=${type}`, { token: A })).json;
   const row = (b) => b.rows.find((x) => x.userId === dId);
   let b = await board('home');
-  ok(b.type === 'home' && row(b) && row(b).val === 60, 'home XP board counts only home quests (50 + 10)', row(b));
+  ok(b.type === 'home' && row(b) && row(b).val === 15, 'home XP board counts only home quests (10 + 5)', row(b));
   b = await board('gym');
-  ok(row(b) && row(b).val === 25, 'gym XP board counts only gym quests (25)', row(b));
+  ok(row(b) && row(b).val === 20, 'gym XP board counts only gym quests (15 + 5)', row(b));
   b = await board('all');
-  ok(row(b) && row(b).val >= 85, 'combined board counts everything', row(b));
+  ok(row(b) && row(b).val >= 35, 'combined board counts everything', row(b));
   b = await board('home', 'quests');
-  ok(row(b) && row(b).val === 3, 'home quest-count board (the capped one counts as completed)', row(b));
+  ok(row(b) && row(b).val === 2, 'home quest-count board', row(b));
   b = await board('gym', 'quests');
-  ok(row(b) && row(b).val === 1, 'gym quest-count board', row(b));
+  ok(row(b) && row(b).val === 2, 'gym quest-count board', row(b));
   r = await call('GET', '/api/leaderboard?range=month&metric=xp&type=nowhere', { token: A });
   ok(r.status === 400, 'unknown board type rejected', r);
   r = await call('GET', '/api/leaderboard?range=month&metric=xp&type=home', { token: S });
@@ -580,24 +583,19 @@ for (const path of ['/api/collection/quests', '/api/collection/rewards', '/api/c
   r = await call('GET', '/api/leaderboard?range=month&metric=xp', { token: A });
   ok(r.status === 200 && r.json.type === 'all', 'type defaults to all');
 
-  // seasonal difficulty
-  const t0 = dateIso(Date.now());
-  const sdiff = {};
-  for (const [name, diff, pts] of [['Sea Easy', 'Easy', 15], ['Sea Medium', 'Medium', 25], ['Sea Hard', 'Hard', 40]]) {
-    r = await call('POST', '/api/seasonal', { token: S, body: { name, difficulty: diff, start: t0, end: t0 } });
-    ok(r.status === 200, 'create ' + name, r);
-    sdiff[name] = pts;
+  // daily RP cap: Dee has 20 quest RP today. A hard gym quest pays 10 (partial), the next none.
+  const cq = await mk('Dee Cap', 'Strength', 'Hard', 'gym');
+  const res = [];
+  for (let i = 0; i < 2; i++) {
+    await call('POST', '/api/quests/' + cq + '/submit', { token: D });
+    await call('POST', '/api/completions/' + (await pendingFor(dId))[0].id + '/decision', { token: S, body: { decision: 'approved' } });
   }
-  r = await call('POST', '/api/seasonal', { token: S, body: { name: 'Sea Default', start: t0, end: t0 } });
-  ok(r.status === 200, 'seasonal difficulty defaults to Medium', r);
-  r = await call('POST', '/api/seasonal', { token: S, body: { name: 'Sea Bad', difficulty: 'Nightmare', start: t0, end: t0 } });
-  ok(r.status === 400, 'unknown seasonal difficulty rejected', r);
-  const seasAll = (await call('GET', '/api/collection/seasonal', { token: A })).json.docs.map((d) => d.data);
-  for (const [name, pts] of Object.entries(sdiff)) {
-    const sd = seasAll.find((x) => x.name === name);
-    ok(sd && sd.xpReward === pts && sd.rpReward === pts, name + ' pays ' + pts, sd);
-  }
-  ok(seasAll.find((x) => x.name === 'Sea Default').difficulty === 'Medium', 'default seasonal is Medium');
+  r = await call('GET', '/api/auth/me', { token: D });
+  ok(r.json.user.rp === 30 && r.json.user.xp === 65, 'RP stops at 30 per day, XP keeps counting', r.json.user);
+  const rps = (await call('GET', '/api/collection/completions', { token: D })).json.docs.map((d) => d.data).filter((c) => c.title === 'Dee Cap').map((c) => c.rpAwarded).sort((x, y) => y - x);
+  ok(rps.join() === '10,0', 'partial then zero RP recorded', rps);
+  r = await call('GET', '/api/collection/notifications', { token: D });
+  ok(r.json.docs.some((d) => /Daily RP limit \(30\)/.test(d.data.msg)), 'member is told about the daily RP limit');
 }
 
 summary('API tests');

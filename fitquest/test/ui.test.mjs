@@ -104,7 +104,7 @@ ok(/Approved/.test(toastText(s)), 'approved toast', toastText(s));
 await m.refreshMe(); 
 ok(/20|XP/.test(m.document.body.textContent), 'member data refreshed');
 const meNow = JSON.parse((await (await m.fetch('/api/auth/me', { headers: { Authorization: 'Bearer ' + m.localStorage.getItem('fq_token') } })).text())).user;
-ok(meNow.xp === 20, 'member XP is 20 after check-in + approved quest', meNow.xp);
+ok(meNow.xp === 15, 'member XP is 15 after check-in (10) + approved easy at-home quest (5, no RP)', meNow.xp);
 
 // members tab: apostrophe + XSS names
 const memTab = [...s.document.querySelectorAll('#tabs [onclick]')].find((t) => /member/i.test(t.textContent));

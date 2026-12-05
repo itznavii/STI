@@ -48,8 +48,8 @@ async function readBody(req) {
 const needId = (id) => { if (!ID_RE.test(id)) throw bad('Bad id'); return id; };
 
 // ---------- what each role may read through the generic query endpoints ----------
-const OPEN = new Set(['quests', 'rewards', 'seasonal', 'team_ups']);
-const OWN_BY_USERID = new Set(['completions', 'seasonal_completions', 'checkins', 'xp_tx', 'rp_tx', 'notifications', 'member_achievements', 'redemptions', 'loyalty_stamps']);
+const OPEN = new Set(['quests', 'rewards', 'team_ups']);
+const OWN_BY_USERID = new Set(['completions', 'checkins', 'xp_tx', 'rp_tx', 'notifications', 'member_achievements', 'redemptions', 'loyalty_stamps']);
 const STAFF_READ = new Set(['users', 'referrals', 'audit_logs', 'leaderboard_awards', ...OPEN, ...OWN_BY_USERID]);
 const stripUser = (d) => { const { passwordHash, ...rest } = d; return rest; }; // eslint-disable-line no-unused-vars
 
@@ -68,7 +68,7 @@ const shape = (coll, id, data) => ({ id, data: coll === 'users' ? stripUser(data
 
 // Generic writes are staff-only and limited to catalogue data. Everything that moves
 // points or statuses goes through the action endpoints, never through these.
-const GENERIC_WRITE = { quests: ['DELETE'], rewards: ['PUT', 'PATCH', 'DELETE'], seasonal: ['DELETE'] };
+const GENERIC_WRITE = { quests: ['DELETE'], rewards: ['PUT', 'PATCH', 'DELETE'] };
 const NUM_FIELDS = { rewards: ['cost', 'totalQty', 'availableQty', 'redeemedQty'] };
 function checkCatalogShape(coll, body) {
   for (const f of (Object.hasOwn(NUM_FIELDS, coll) ? NUM_FIELDS[coll] : [])) {
@@ -108,7 +108,6 @@ route('GET', '/api/auth/me', async ({ user }) => ({ user: publicUser(user.id, us
 route('GET', '/api/home', ({ user }) => read((c) => L.home(c, user)));
 route('POST', '/api/checkin', ({ user }) => tx((c) => L.checkIn(c, user)));
 route('POST', '/api/quests/:id/submit', ({ user, params }) => tx((c) => L.submitQuest(c, user, needId(params.id))));
-route('POST', '/api/seasonal/:id/submit', ({ user, params }) => tx((c) => L.submitSeasonal(c, user, needId(params.id))));
 route('POST', '/api/rewards/:id/redeem', ({ user, params }) => tx((c) => L.redeemReward(c, user, needId(params.id))));
 route('POST', '/api/redemptions/:id/cancel', ({ user, params }) => tx((c) => L.cancelRedemption(c, user, needId(params.id))));
 route('POST', '/api/teams', ({ user, body }) => tx((c) => L.createTeam(c, user, body)));
@@ -121,13 +120,11 @@ route('GET', '/api/leaderboard', ({ user, url }) =>
 
 // -- staff actions --
 route('POST', '/api/completions/:id/decision', ({ user, params, body }) => tx((c) => L.decideCompletion(c, user, needId(params.id), body.decision)));
-route('POST', '/api/seasonal-completions/:id/decision', ({ user, params, body }) => tx((c) => L.decideSeasonal(c, user, needId(params.id), body.decision)));
 route('POST', '/api/referrals/:id/decision', ({ user, params, body }) => tx((c) => L.decideReferral(c, user, needId(params.id), body.decision)));
 route('POST', '/api/redemptions/:id/decision', ({ user, params, body }) => tx((c) => L.decideRedemption(c, user, needId(params.id), body.decision)));
 route('POST', '/api/members/:id/adjust', ({ user, params, body }) => tx((c) => L.adjustMember(c, user, needId(params.id), body)));
 route('POST', '/api/members/:id/level-rank', ({ user, params, body }) => tx((c) => L.setLevelRank(c, user, needId(params.id), body)));
 route('POST', '/api/members/:id/renew', ({ user, params }) => tx((c) => L.renewMember(c, user, needId(params.id))));
-route('POST', '/api/seasonal', ({ user, body }) => tx((c) => L.createSeasonal(c, user, body)));
 route('POST', '/api/quests', ({ user, body }) => tx((c) => L.createQuest(c, user, body)));
 route('PATCH', '/api/quests/:id', ({ user, params, body }) => tx((c) => L.updateQuest(c, user, needId(params.id), body)));
 route('POST', '/api/leaderboard/reset', ({ user, body }) => tx((c) => L.resetLeaderboard(c, user, body)));
